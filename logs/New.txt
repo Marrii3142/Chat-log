@@ -1,0 +1,71 @@
+wsl: A localhost proxy configuration was detected but not mirrored into WSL. WSL in NAT mode does not support localhost proxies.
+aria@UNDERTHERE:~$ mount | grep /mnt/work || sudo mount -o loop /mnt/d/port_work.ext4.img /mnt/work
+[ -d /mnt/work/mnt/base_vendor/etc ] || erofsfuse /mnt/work/base/vendor.img /mnt/work/mnt/base_vendor
+unzip -p /mnt/work/work/product/pangu/system/app/XMNfcNci/XMNfcNci.apk lib/arm64-v8a/libnfc_xm_nci_jni.so | strings -n 3 | grep -C 6 "persist.nfc_vendor_extn.lib_file_name"
+grep -rnE "nq-nci|st21nfc" /mnt/work/mnt/base_vendor/etc/selinux/ /mnt/work/work/system/system/etc/selinux/ 2>/dev/null | head -n 20
+ls -la /mnt/work/mnt/base_vendor/etc/*nfc* /mnt/work/work/system/system/etc/*nfc* 2>/dev/null
+/mnt/d/port_work.ext4.img on /mnt/work type ext4 (rw,relatime)
+erofsfuse on /mnt/work/mnt/base_vendor type fuse.erofsfuse (rw,nosuid,nodev,relatime,user_id=1000,group_id=1000)
+erofsfuse on /mnt/work/mnt/base_odm type fuse.erofsfuse (rw,nosuid,nodev,relatime,user_id=1000,group_id=1000)
+erofsfuse on /mnt/work/mnt/base_system type fuse.erofsfuse (rw,nosuid,nodev,relatime,user_id=1000,group_id=1000)
+erofsfuse on /mnt/work/mnt/base_system_ext type fuse.erofsfuse (rw,nosuid,nodev,relatime,user_id=1000,group_id=1000)
+erofsfuse on /mnt/work/mnt/base_product type fuse.erofsfuse (rw,nosuid,nodev,relatime,user_id=1000,group_id=1000)
+erofsfuse on /mnt/work/mnt/base_mi_ext type fuse.erofsfuse (rw,nosuid,nodev,relatime,user_id=1000,group_id=1000)
+erofsfuse on /mnt/work/mnt/port_system type fuse.erofsfuse (rw,nosuid,nodev,relatime,user_id=1000,group_id=1000)
+erofsfuse on /mnt/work/mnt/port_system_ext type fuse.erofsfuse (rw,nosuid,nodev,relatime,user_id=1000,group_id=1000)
+erofsfuse on /mnt/work/mnt/port_product type fuse.erofsfuse (rw,nosuid,nodev,relatime,user_id=1000,group_id=1000)
+erofsfuse on /mnt/work/mnt/port_mi_ext type fuse.erofsfuse (rw,nosuid,nodev,relatime,user_id=1000,group_id=1000)
+erofsfuse on /mnt/work/mnt/port_mi_product type fuse.erofsfuse (rw,nosuid,nodev,relatime,user_id=1000,group_id=1000)
+WAIT_CREATE_CC
+%s: MaxLc (%d) is too small
+%s: File ID (0x%04X) is invalid
+vendor/nxp/opensource/commonsys/external/libnfc-nci/mw_mainline/src/nfc/tags/rw_t5t.cc
+%s: cc[0-3]=0x%02X 0x%02X 0x%02X 0x%02X
+T1T_RALL
+persist.nfc_vendor_extn.lib_file_name
+%s: %d entries in this packet
+vendor/nxp/opensource/commonsys/external/libnfc-nci/mw_mainline/src/adaptation/debug_rf_discover.cc
+%s: checksum mismatch
+GKI_getpoolbuf
+HIDL::INfcClientCallback::sendData::passthrough
+HIDL::INfc::getConfig_1_2::server
+/mnt/work/mnt/base_vendor/etc/selinux/vendor_file_contexts:799:/dev/nq-nci                                     u:object_r:nfc_device:s0
+/mnt/work/mnt/base_vendor/etc/selinux/vendor_file_contexts:815:/dev/st21nfc                                     u:object_r:nfc_device:s0
+-rw-r--r--. 1 root root 6473 Jan  1  2009  /mnt/work/mnt/base_vendor/etc/libnfc-hal-st.conf
+-rw-r--r--. 1 root root 6656 Jan  1  2009  /mnt/work/mnt/base_vendor/etc/libnfc-nci.conf
+-rw-r--r--. 1 root root 2303 Jan  1  2009  /mnt/work/mnt/base_vendor/etc/st21nfc_conf.txt
+aria@UNDERTHERE:~$ python3 - <<'EOF'
+import struct, zipfile, subprocess, shutil
+src = "/mnt/work/work/product/app/LyraSdkSpp/LyraSdkSpp.apk"
+tmp = "/mnt/work/tmp_check/lyra_test"
+with zipfile.ZipFile(src, "r") as zin:
+    am = bytearray(zin.read("AndroidManifest.xml"))
+off, res_map = 8, []
+while off + 8 <= len(am):
+    ctype, hsz, csz = struct.unpack_from("<HHI", am, off)
+    if ctype == 0x0180:
+        res_map = list(struct.unpack_from(f"<{(csz - hsz)//4}I", am, off + hsz))
+    elif ctype == 0x0102:
+        attr_start, attr_sz, attr_cnt = struct.unpack_from("<HHH", am, off + hsz + 8)
+        base = off + hsz + attr_start
+        for i in range(attr_cnt):
+            aoff = base + i * attr_sz
+            _, name_idx, _, _, _, dtype, data = struct.unpack_from("<IIIHBBI", am, aoff)
+            if name_idx < len(res_map) and res_map[name_idx] == 0x0101048e:
+                struct.pack_into("<I", am, aoff + 16, 0x0)
+    off += csz
+with zipfile.ZipFile(src, "r") as zin, zipfile.ZipFile(f"{tmp}/u2.apk", "w") as zout:
+    for it in zin.infolist():
+        if it.filename.startswith("META-INF/"): continue
+        d = bytes(am) if it.filename == "AndroidManifest.xml" else zin.read(it.filename)
+        zi = zipfile.ZipInfo(it.filename, (2009,1,1,0,0,0))
+        store = it.filename.endswith(".so") or it.filename == "resources.arsc"
+        zi.compress_type = zipfile.ZIP_STORED if store else zipfile.ZIP_DEFLATED
+        zout.writestr(zi, d)
+subprocess.check_call(["zipalign", "-p", "-f", "4", f"{tmp}/u2.apk", f"{tmp}/a2.apk"])
+subprocess.check_call([
+zipalign -c -v 4 /mnt/work/work/product/app/LyraSdkSpp/LyraSdkSpp.apk | grep -E "resources.arsc|Verification"
+FIXED LyraSdkSpp.apk installed!
+ 1875828 resources.arsc (OK)
+Verification successful
+aria@UNDERTHERE:~$
