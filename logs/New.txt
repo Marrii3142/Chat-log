@@ -1,71 +1,104 @@
-wsl: A localhost proxy configuration was detected but not mirrored into WSL. WSL in NAT mode does not support localhost proxies.
-aria@UNDERTHERE:~$ mount | grep /mnt/work || sudo mount -o loop /mnt/d/port_work.ext4.img /mnt/work
-[ -d /mnt/work/mnt/base_vendor/etc ] || erofsfuse /mnt/work/base/vendor.img /mnt/work/mnt/base_vendor
-unzip -p /mnt/work/work/product/pangu/system/app/XMNfcNci/XMNfcNci.apk lib/arm64-v8a/libnfc_xm_nci_jni.so | strings -n 3 | grep -C 6 "persist.nfc_vendor_extn.lib_file_name"
-grep -rnE "nq-nci|st21nfc" /mnt/work/mnt/base_vendor/etc/selinux/ /mnt/work/work/system/system/etc/selinux/ 2>/dev/null | head -n 20
-ls -la /mnt/work/mnt/base_vendor/etc/*nfc* /mnt/work/work/system/system/etc/*nfc* 2>/dev/null
-/mnt/d/port_work.ext4.img on /mnt/work type ext4 (rw,relatime)
-erofsfuse on /mnt/work/mnt/base_vendor type fuse.erofsfuse (rw,nosuid,nodev,relatime,user_id=1000,group_id=1000)
-erofsfuse on /mnt/work/mnt/base_odm type fuse.erofsfuse (rw,nosuid,nodev,relatime,user_id=1000,group_id=1000)
-erofsfuse on /mnt/work/mnt/base_system type fuse.erofsfuse (rw,nosuid,nodev,relatime,user_id=1000,group_id=1000)
-erofsfuse on /mnt/work/mnt/base_system_ext type fuse.erofsfuse (rw,nosuid,nodev,relatime,user_id=1000,group_id=1000)
-erofsfuse on /mnt/work/mnt/base_product type fuse.erofsfuse (rw,nosuid,nodev,relatime,user_id=1000,group_id=1000)
-erofsfuse on /mnt/work/mnt/base_mi_ext type fuse.erofsfuse (rw,nosuid,nodev,relatime,user_id=1000,group_id=1000)
-erofsfuse on /mnt/work/mnt/port_system type fuse.erofsfuse (rw,nosuid,nodev,relatime,user_id=1000,group_id=1000)
-erofsfuse on /mnt/work/mnt/port_system_ext type fuse.erofsfuse (rw,nosuid,nodev,relatime,user_id=1000,group_id=1000)
-erofsfuse on /mnt/work/mnt/port_product type fuse.erofsfuse (rw,nosuid,nodev,relatime,user_id=1000,group_id=1000)
-erofsfuse on /mnt/work/mnt/port_mi_ext type fuse.erofsfuse (rw,nosuid,nodev,relatime,user_id=1000,group_id=1000)
-erofsfuse on /mnt/work/mnt/port_mi_product type fuse.erofsfuse (rw,nosuid,nodev,relatime,user_id=1000,group_id=1000)
-WAIT_CREATE_CC
-%s: MaxLc (%d) is too small
-%s: File ID (0x%04X) is invalid
-vendor/nxp/opensource/commonsys/external/libnfc-nci/mw_mainline/src/nfc/tags/rw_t5t.cc
-%s: cc[0-3]=0x%02X 0x%02X 0x%02X 0x%02X
-T1T_RALL
-persist.nfc_vendor_extn.lib_file_name
-%s: %d entries in this packet
-vendor/nxp/opensource/commonsys/external/libnfc-nci/mw_mainline/src/adaptation/debug_rf_discover.cc
-%s: checksum mismatch
-GKI_getpoolbuf
-HIDL::INfcClientCallback::sendData::passthrough
-HIDL::INfc::getConfig_1_2::server
-/mnt/work/mnt/base_vendor/etc/selinux/vendor_file_contexts:799:/dev/nq-nci                                     u:object_r:nfc_device:s0
-/mnt/work/mnt/base_vendor/etc/selinux/vendor_file_contexts:815:/dev/st21nfc                                     u:object_r:nfc_device:s0
--rw-r--r--. 1 root root 6473 Jan  1  2009  /mnt/work/mnt/base_vendor/etc/libnfc-hal-st.conf
--rw-r--r--. 1 root root 6656 Jan  1  2009  /mnt/work/mnt/base_vendor/etc/libnfc-nci.conf
--rw-r--r--. 1 root root 2303 Jan  1  2009  /mnt/work/mnt/base_vendor/etc/st21nfc_conf.txt
+aria@UNDERTHERE:~$ mkdir -p /mnt/work/work/product/etc/init && printf 'on boot\n symlink /dev/st21nfc /dev/nq-nci\n restorecon /dev/nq-nci\n' > /mnt/work/work/product/etc/init/init.sapphiren.nfc.rc && grep -q 'init.sapphiren.nfc.rc' /mnt/work/work/config/product_fs_config || echo '/etc/init/init.sapphiren.nfc.rc 0 0 0644' >> /mnt/work/work/config/product_fs_config && grep -q 'init.sapphiren.nfc.rc' /mnt/work/work/config/product_file_contexts || echo '/etc/init/init\.sapphiren\.nfc\.rc u:object_r:system_file:s0' >> /mnt/work/work/config/product_file_contexts && grep -q 'persist.nfc_vendor_extn.lib_file_name' /mnt/work/work/product/etc/build.prop || echo 'persist.nfc_vendor_extn.lib_file_name=libnfc_vendor_extn_st.so' >> /mnt/work/work/product/etc/build.prop
 aria@UNDERTHERE:~$ python3 - <<'EOF'
-import struct, zipfile, subprocess, shutil
-src = "/mnt/work/work/product/app/LyraSdkSpp/LyraSdkSpp.apk"
-tmp = "/mnt/work/tmp_check/lyra_test"
-with zipfile.ZipFile(src, "r") as zin:
-    am = bytearray(zin.read("AndroidManifest.xml"))
-off, res_map = 8, []
-while off + 8 <= len(am):
-    ctype, hsz, csz = struct.unpack_from("<HHI", am, off)
-    if ctype == 0x0180:
-        res_map = list(struct.unpack_from(f"<{(csz - hsz)//4}I", am, off + hsz))
-    elif ctype == 0x0102:
-        attr_start, attr_sz, attr_cnt = struct.unpack_from("<HHH", am, off + hsz + 8)
-        base = off + hsz + attr_start
-        for i in range(attr_cnt):
-            aoff = base + i * attr_sz
-            _, name_idx, _, _, _, dtype, data = struct.unpack_from("<IIIHBBI", am, aoff)
-            if name_idx < len(res_map) and res_map[name_idx] == 0x0101048e:
-                struct.pack_into("<I", am, aoff + 16, 0x0)
-    off += csz
-with zipfile.ZipFile(src, "r") as zin, zipfile.ZipFile(f"{tmp}/u2.apk", "w") as zout:
-    for it in zin.infolist():
-        if it.filename.startswith("META-INF/"): continue
-        d = bytes(am) if it.filename == "AndroidManifest.xml" else zin.read(it.filename)
-        zi = zipfile.ZipInfo(it.filename, (2009,1,1,0,0,0))
-        store = it.filename.endswith(".so") or it.filename == "resources.arsc"
-        zi.compress_type = zipfile.ZIP_STORED if store else zipfile.ZIP_DEFLATED
-        zout.writestr(zi, d)
-subprocess.check_call(["zipalign", "-p", "-f", "4", f"{tmp}/u2.apk", f"{tmp}/a2.apk"])
-subprocess.check_call([
-zipalign -c -v 4 /mnt/work/work/product/app/LyraSdkSpp/LyraSdkSpp.apk | grep -E "resources.arsc|Verification"
-FIXED LyraSdkSpp.apk installed!
- 1875828 resources.arsc (OK)
-Verification successful
+rc = "/mnt/work/work/system/system/etc/init/hw/init.usb.configfs.rc"
+txt = open(rc, "r", encoding="utf-8").read()
+hook = "on boot\n    symlink /dev/st21nfc /dev/nq-nci\n    restorecon /dev/nq-nci\n"
+if "symlink /dev/st21nfc /dev/nq-nci" not in txt:
+    txt = txt.replace("on boot\n", hook, 1) if "on boot\n" in txt else (txt + "\n" + hook)
+    open(rc, "w", encoding="utf-8").write(txt)
+    print("Added symlink /dev/st21nfc /dev/nq-nci to init.usb.configfs.rc!")
+else:
+    print("Symlink already present in init.usb.configfs.rc!")
+
+bp = "/mnt/work/work/product/etc/build.prop"
+btxt = open(bp, "r", encoding="utf-8").read()
+prop = "persist.nfc_vendor_extn.lib_file_name=libnfc_vendor_extn_st.so"
+if "persist.nfc_vendor_extn.lib_file_name=" not in btxt:
+    btxt = btxt.rstrip() + "\n" + prop + "\n"
+    open(bp, "w", encoding="utf-8").write(btxt)
+    print("Added persist.nfc_vendor_extn.lib_file_name=libnfc_vendor_extn_st.so to product/etc/build.prop!")
+else:
+    print("NFC vendor_extn prop already present!")
+EOF
+grep -n -C 2 "st21nfc" /mnt/work/work/system/system/etc/init/hw/init.usb.configfs.rc
+tail -n 5 /mnt/work/work/product/etc/build.prop
+Added symlink /dev/st21nfc /dev/nq-nci to init.usb.configfs.rc!
+NFC vendor_extn prop already present!
+1-
+2-on boot
+3:    symlink /dev/st21nfc /dev/nq-nci
+4-    restorecon /dev/nq-nci
+persist.sys.miui_animator_sched.bigcores=4-7
+persist.sys.miui.sf_cores=4-7
+persist.vendor.display.miui.composer_boost=4-7
+persist.sys.miui_animator_sched.big_prime_cores=4-7
+persist.nfc_vendor_extn.lib_file_name=libnfc_vendor_extn_st.so
+aria@UNDERTHERE:~$ cat <<'SCRIPT' > /tmp/repack_phase3.sh
+#!/usr/bin/env bash
+set -e
+rm -f /mnt/work/out/{product,system,super}.img
+/mnt/work/tools/erofs-tools/mkfs.erofs -zlz4hc -T 1230768000 -U 7206622f-ec85-59f7-bac4-2237e767330c \
+  --fs-config-file=/mnt/work/work/config/product_fs_config --file-contexts=/mnt/work/work/config/product_file_contexts \
+  /mnt/work/out/product.img /mnt/work/work/product
+
+/mnt/work/tools/erofs-tools/mkfs.erofs -zlz4hc -T 1230768000 -U ce0fecbc-bdbd-5c8b-aa4f-06e444e78c19 \
+  --fs-config-file=/mnt/work/work/config/system_fs_config --file-contexts=/mnt/work/work/config/system_file_contexts \
+  /mnt/work/out/system.img /mnt/work/work/system
+
+python3 - <<'EOF'
+import os, subprocess
+SUPER_DEV, GROUP_MAX = 7516192768, 7505707008
+parts = {
+    "system": "/mnt/work/out/system.img", "system_ext": "/mnt/work/out/system_ext.img",
+    "product": "/mnt/work/out/product.img", "mi_ext": "/mnt/work/out/mi_ext.img",
+    "vendor": "/mnt/work/base/vendor.img", "vendor_dlkm": "/mnt/work/base/vendor_dlkm.img",
+    "odm": "/mnt/work/base/odm.img", "system_dlkm": "/mnt/work/base/system_dlkm.img",
+}
+tot = sum(os.path.getsize(p) for p in parts.values())
+print(f"Total: {tot/(1024**2):.2f} MiB / Max: {GROUP_MAX/(1024**2):.2f} MiB")
+assert tot <= GROUP_MAX
+cmd = ["/mnt/work/tools/partition_tools/linux_glibc_x86_64/lpmake", f"--device-size={SUPER_DEV}",
+       "--metadata-size=65536", "--metadata-slots=3", "--alignment=1048576", "--virtual-ab", "--sparse",
+       f"--group=qti_dynamic_partitions_a:{GROUP_MAX}", f"--group=qti_dynamic_partitions_b:{GROUP_MAX}"]
+for n, p in parts.items():
+    cmd += [f"--partition={n}_a:readonly:{os.path.getsize(p)}:qti_dynamic_partitions_a", f"--image={n}_a={p}",
+bash /tmp/repack_phase3.shG READY TO FLASH! ==="ort/super.imgg"])_b"]
+mkfs.erofs v1.9.4-gf36cadb5
+loaded 2659 fs_config entries
+Build completed.
+------
+Filesystem UUID: 7206622f-ec85-59f7-bac4-2237e767330c
+Filesystem total blocks: 997782 (of 4096-byte blocks)
+Filesystem total inodes: 2658
+Filesystem total metadata blocks: 1025
+Filesystem total deduplicated bytes (of source files): 0
+mkfs.erofs v1.9.4-gf36cadb5
+loaded 4792 fs_config entries
+Build completed.
+------
+Filesystem UUID: ce0fecbc-bdbd-5c8b-aa4f-06e444e78c19
+Filesystem total blocks: 234066 (of 4096-byte blocks)
+Filesystem total inodes: 4791
+Filesystem total metadata blocks: 679
+Filesystem total deduplicated bytes (of source files): 0
+Total: 6663.17 MiB / Max: 7158.00 MiB
+12-15 23:57:19.344 15313 15313 I lpmake  : builder.cpp:1093 [liblp] Partition system_a will resize from 0 bytes to 958734336 bytes
+12-15 23:57:19.344 15313 15313 I lpmake  : builder.cpp:1093 [liblp] Partition system_ext_a will resize from 0 bytes to 826966016 bytes
+12-15 23:57:19.344 15313 15313 I lpmake  : builder.cpp:1093 [liblp] Partition product_a will resize from 0 bytes to 4086915072 bytes
+12-15 23:57:19.344 15313 15313 I lpmake  : builder.cpp:1093 [liblp] Partition mi_ext_a will resize from 0 bytes to 174804992 bytes
+12-15 23:57:19.344 15313 15313 I lpmake  : builder.cpp:1093 [liblp] Partition vendor_a will resize from 0 bytes to 916492288 bytes
+12-15 23:57:19.344 15313 15313 I lpmake  : builder.cpp:1093 [liblp] Partition vendor_dlkm_a will resize from 0 bytes to 20439040 bytes
+12-15 23:57:19.344 15313 15313 I lpmake  : builder.cpp:1093 [liblp] Partition odm_a will resize from 0 bytes to 2138112 bytes
+12-15 23:57:19.344 15313 15313 I lpmake  : builder.cpp:1093 [liblp] Partition system_dlkm_a will resize from 0 bytes to 348160 bytes
+Invalid sparse file format at header magic
+Invalid sparse file format at header magic
+Invalid sparse file format at header magic
+Invalid sparse file format at header magic
+Invalid sparse file format at header magic
+Invalid sparse file format at header magic
+Invalid sparse file format at header magic
+Invalid sparse file format at header magic
+'/mnt/work/out/super.img' -> '/mnt/c/sapphiren_port/super.img'
+-rwxrwxrwx 1 aria aria 6.6G Dec 16  2026 /mnt/c/sapphiren_port/super.img
+=== PHASE 3 SUPER.IMG READY TO FLASH! ===
 aria@UNDERTHERE:~$
