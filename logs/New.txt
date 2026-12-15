@@ -1,104 +1,108 @@
-aria@UNDERTHERE:~$ mkdir -p /mnt/work/work/product/etc/init && printf 'on boot\n symlink /dev/st21nfc /dev/nq-nci\n restorecon /dev/nq-nci\n' > /mnt/work/work/product/etc/init/init.sapphiren.nfc.rc && grep -q 'init.sapphiren.nfc.rc' /mnt/work/work/config/product_fs_config || echo '/etc/init/init.sapphiren.nfc.rc 0 0 0644' >> /mnt/work/work/config/product_fs_config && grep -q 'init.sapphiren.nfc.rc' /mnt/work/work/config/product_file_contexts || echo '/etc/init/init\.sapphiren\.nfc\.rc u:object_r:system_file:s0' >> /mnt/work/work/config/product_file_contexts && grep -q 'persist.nfc_vendor_extn.lib_file_name' /mnt/work/work/product/etc/build.prop || echo 'persist.nfc_vendor_extn.lib_file_name=libnfc_vendor_extn_st.so' >> /mnt/work/work/product/etc/build.prop
-aria@UNDERTHERE:~$ python3 - <<'EOF'
-rc = "/mnt/work/work/system/system/etc/init/hw/init.usb.configfs.rc"
-txt = open(rc, "r", encoding="utf-8").read()
-hook = "on boot\n    symlink /dev/st21nfc /dev/nq-nci\n    restorecon /dev/nq-nci\n"
-if "symlink /dev/st21nfc /dev/nq-nci" not in txt:
-    txt = txt.replace("on boot\n", hook, 1) if "on boot\n" in txt else (txt + "\n" + hook)
-    open(rc, "w", encoding="utf-8").write(txt)
-    print("Added symlink /dev/st21nfc /dev/nq-nci to init.usb.configfs.rc!")
-else:
-    print("Symlink already present in init.usb.configfs.rc!")
-
-bp = "/mnt/work/work/product/etc/build.prop"
-btxt = open(bp, "r", encoding="utf-8").read()
-prop = "persist.nfc_vendor_extn.lib_file_name=libnfc_vendor_extn_st.so"
-if "persist.nfc_vendor_extn.lib_file_name=" not in btxt:
-    btxt = btxt.rstrip() + "\n" + prop + "\n"
-    open(bp, "w", encoding="utf-8").write(btxt)
-    print("Added persist.nfc_vendor_extn.lib_file_name=libnfc_vendor_extn_st.so to product/etc/build.prop!")
-else:
-    print("NFC vendor_extn prop already present!")
-EOF
-grep -n -C 2 "st21nfc" /mnt/work/work/system/system/etc/init/hw/init.usb.configfs.rc
-tail -n 5 /mnt/work/work/product/etc/build.prop
-Added symlink /dev/st21nfc /dev/nq-nci to init.usb.configfs.rc!
-NFC vendor_extn prop already present!
-1-
-2-on boot
-3:    symlink /dev/st21nfc /dev/nq-nci
-4-    restorecon /dev/nq-nci
-persist.sys.miui_animator_sched.bigcores=4-7
-persist.sys.miui.sf_cores=4-7
-persist.vendor.display.miui.composer_boost=4-7
-persist.sys.miui_animator_sched.big_prime_cores=4-7
-persist.nfc_vendor_extn.lib_file_name=libnfc_vendor_extn_st.so
-aria@UNDERTHERE:~$ cat <<'SCRIPT' > /tmp/repack_phase3.sh
-#!/usr/bin/env bash
-set -e
-rm -f /mnt/work/out/{product,system,super}.img
-/mnt/work/tools/erofs-tools/mkfs.erofs -zlz4hc -T 1230768000 -U 7206622f-ec85-59f7-bac4-2237e767330c \
-  --fs-config-file=/mnt/work/work/config/product_fs_config --file-contexts=/mnt/work/work/config/product_file_contexts \
-  /mnt/work/out/product.img /mnt/work/work/product
-
-/mnt/work/tools/erofs-tools/mkfs.erofs -zlz4hc -T 1230768000 -U ce0fecbc-bdbd-5c8b-aa4f-06e444e78c19 \
-  --fs-config-file=/mnt/work/work/config/system_fs_config --file-contexts=/mnt/work/work/config/system_file_contexts \
-  /mnt/work/out/system.img /mnt/work/work/system
-
-python3 - <<'EOF'
-import os, subprocess
-SUPER_DEV, GROUP_MAX = 7516192768, 7505707008
-parts = {
-    "system": "/mnt/work/out/system.img", "system_ext": "/mnt/work/out/system_ext.img",
-    "product": "/mnt/work/out/product.img", "mi_ext": "/mnt/work/out/mi_ext.img",
-    "vendor": "/mnt/work/base/vendor.img", "vendor_dlkm": "/mnt/work/base/vendor_dlkm.img",
-    "odm": "/mnt/work/base/odm.img", "system_dlkm": "/mnt/work/base/system_dlkm.img",
-}
-tot = sum(os.path.getsize(p) for p in parts.values())
-print(f"Total: {tot/(1024**2):.2f} MiB / Max: {GROUP_MAX/(1024**2):.2f} MiB")
-assert tot <= GROUP_MAX
-cmd = ["/mnt/work/tools/partition_tools/linux_glibc_x86_64/lpmake", f"--device-size={SUPER_DEV}",
-       "--metadata-size=65536", "--metadata-slots=3", "--alignment=1048576", "--virtual-ab", "--sparse",
-       f"--group=qti_dynamic_partitions_a:{GROUP_MAX}", f"--group=qti_dynamic_partitions_b:{GROUP_MAX}"]
-for n, p in parts.items():
-    cmd += [f"--partition={n}_a:readonly:{os.path.getsize(p)}:qti_dynamic_partitions_a", f"--image={n}_a={p}",
-bash /tmp/repack_phase3.shG READY TO FLASH! ==="ort/super.imgg"])_b"]
-mkfs.erofs v1.9.4-gf36cadb5
-loaded 2659 fs_config entries
-Build completed.
-------
-Filesystem UUID: 7206622f-ec85-59f7-bac4-2237e767330c
-Filesystem total blocks: 997782 (of 4096-byte blocks)
-Filesystem total inodes: 2658
-Filesystem total metadata blocks: 1025
-Filesystem total deduplicated bytes (of source files): 0
-mkfs.erofs v1.9.4-gf36cadb5
-loaded 4792 fs_config entries
-Build completed.
-------
-Filesystem UUID: ce0fecbc-bdbd-5c8b-aa4f-06e444e78c19
-Filesystem total blocks: 234066 (of 4096-byte blocks)
-Filesystem total inodes: 4791
-Filesystem total metadata blocks: 679
-Filesystem total deduplicated bytes (of source files): 0
-Total: 6663.17 MiB / Max: 7158.00 MiB
-12-15 23:57:19.344 15313 15313 I lpmake  : builder.cpp:1093 [liblp] Partition system_a will resize from 0 bytes to 958734336 bytes
-12-15 23:57:19.344 15313 15313 I lpmake  : builder.cpp:1093 [liblp] Partition system_ext_a will resize from 0 bytes to 826966016 bytes
-12-15 23:57:19.344 15313 15313 I lpmake  : builder.cpp:1093 [liblp] Partition product_a will resize from 0 bytes to 4086915072 bytes
-12-15 23:57:19.344 15313 15313 I lpmake  : builder.cpp:1093 [liblp] Partition mi_ext_a will resize from 0 bytes to 174804992 bytes
-12-15 23:57:19.344 15313 15313 I lpmake  : builder.cpp:1093 [liblp] Partition vendor_a will resize from 0 bytes to 916492288 bytes
-12-15 23:57:19.344 15313 15313 I lpmake  : builder.cpp:1093 [liblp] Partition vendor_dlkm_a will resize from 0 bytes to 20439040 bytes
-12-15 23:57:19.344 15313 15313 I lpmake  : builder.cpp:1093 [liblp] Partition odm_a will resize from 0 bytes to 2138112 bytes
-12-15 23:57:19.344 15313 15313 I lpmake  : builder.cpp:1093 [liblp] Partition system_dlkm_a will resize from 0 bytes to 348160 bytes
-Invalid sparse file format at header magic
-Invalid sparse file format at header magic
-Invalid sparse file format at header magic
-Invalid sparse file format at header magic
-Invalid sparse file format at header magic
-Invalid sparse file format at header magic
-Invalid sparse file format at header magic
-Invalid sparse file format at header magic
-'/mnt/work/out/super.img' -> '/mnt/c/sapphiren_port/super.img'
--rwxrwxrwx 1 aria aria 6.6G Dec 16  2026 /mnt/c/sapphiren_port/super.img
-=== PHASE 3 SUPER.IMG READY TO FLASH! ===
-aria@UNDERTHERE:~$
+PS D:\platform-tools> ./adb shell "ps -A | grep -iE 'phone|ril|radio|qcril'; echo ===PHONE===; logcat -d | grep -iE 'LyraSdk|continuity_sdk|com.android.phone|ExtTelephony|FATAL' | tail -n 45; echo ===RADIO===; logcat -b radio -d | tail -n 45"
+radio         1452     1   10942348   4024 0                   0 S ipacm
+radio         1791     1   11335536   4936 0                   0 S imsdaemon
+radio         1792     1   10894304   3696 0                   0 S ipacm-diag
+radio         1816     1   12664692   5340 0                   0 S netmgrd
+radio         1820     1   10911116   3668 0                   0 S port-bridge
+radio         1824     1   11062544   6428 0                   0 S qms
+radio         1921     1   10991896   3828 0                   0 S qti
+radio         1939     1   10868960   3720 0                   0 S adpl
+radio         2029     1   12707644  11232 0                   0 S qcrilNrd
+radio         2033     1   12407284  11224 0                   0 S qcrilNrd
+radio         2501     1   11052828   5408 0                   0 S ims_rtp_daemon
+u0_a216       3303  1182   15471140 119196 0                   0 S com.qti.phone
+radio         3318  1182   15312020 119696 0                   0 S com.xiaomi.hypercomm
+radio         3361  1182   15149232  99444 0                   0 S .dataservices
+===PHONE===
+12-16 04:51:08.374  5504  5792 D Utils   : getFilesWithinTime, file matches rule and timeInterval: /data/miuilog/stability/scout/app/anr_2026-12-16_04-50-58-327-com.android.phone-16906-lastAnrState.txt
+12-16 04:51:08.374  5504  5792 D Utils   : getFilesWithinTime, file matches rule and timeInterval: /data/miuilog/stability/scout/app/2026-12-16-04-50-58-com.android.phone-16906-APP_ANR
+12-16 04:51:08.381  5504  5792 W AnrEventHandler: ####event summary:ANR in com.android.phone--Process ProcessRecord{XX XX:com.android.phone/XX} failed to complete startup
+12-16 04:51:08.381  5504  5792 W AnrEventHandler: ####event details:bgAnr=true@@@type=unknown@@@@@@stack type: VALID_STACK@@@AnrClue:##packageName=com.android.phone##isHitted=false##
+12-16 04:51:08.381  5504  5792 W AnrEventHandler: digestAttrib is com.android.phone--Process ProcessRecord{XX XX:com.android.phone/XX} failed to complete startup--unknown
+12-16 04:51:08.390  5504  5792 W AnrEventHandler: Too noisy! skip duplicate anr report:com.android.phone now=1797367868390 mLastReportTime=1797367855707 interval=60000
+12-16 04:51:08.402  5504  5792 W MQSEventManager: Handle ThirdParty stability event | pkg=com.android.phone, uid=1001, type=8, isSubscribe=false, inserted=false
+12-16 04:51:08.402  5504  5792 D MQSEventManager: send MSG_JUDGE_TRANSMISSION packageName com.android.phone
+12-16 04:51:08.403  5504  5792 W AnrEventHandler: Too noisy! skip duplicate anr report:com.android.phone now=1797367868402 mLastReportTime=1797367855707 interval=60000
+12-16 04:51:08.403  5504  5792 W MQSEventManager: Too noisy! Bail the event:com.android.phone type:8
+12-16 04:51:08.798  2549  2596 W ActivityManager: Cold start com.android.phone(16971) use 10522ms in total. Process start use -838ms, bindApplication use11360ms, and it is timeout with bindApplication.
+12-16 04:51:08.799  2549  2596 D ActivityManagerServiceImpl: checkThawTime uid=1001 report=Process ProcessRecord{591819d 16971:com.android.phone/1001} failed to complete startup
+12-16 04:51:08.804  2549 17052 I ActivityManager: Skipping duplicate ANR: com.android.server.am.ProcessErrorStateRecord@730a874 Process ProcessRecord{591819d 16971:com.android.phone/1001} failed to complete startup
+12-16 04:51:08.805  2549 17052 D ActivityManager: Completed ANR of com.android.phone in 3ms, latency 2ms (expired, only dump ANR app)
+12-16 04:51:09.789  2549  2596 W ActivityManager: Cold start com.android.phone(16971) use 11512ms in total. Process start use -838ms, bindApplication use12350ms, and it is timeout with bindApplication.
+12-16 04:51:09.789  2549  2596 D ActivityManagerServiceImpl: checkThawTime uid=1001 report=Process ProcessRecord{591819d 16971:com.android.phone/1001} failed to complete startup
+12-16 04:51:09.797  2549 17054 I ActivityManager: Skipping duplicate ANR: com.android.server.am.ProcessErrorStateRecord@730a874 Process ProcessRecord{591819d 16971:com.android.phone/1001} failed to complete startup
+12-16 04:51:09.798  2549 17054 D ActivityManager: Completed ANR of com.android.phone in 5ms, latency 3ms (expired, only dump ANR app)
+12-16 04:51:09.934  2549  2596 W ActivityManager: Cold start com.android.phone(16971) use 11658ms in total. Process start use -838ms, bindApplication use12496ms, and it is timeout with bindApplication.
+12-16 04:51:09.935  2549  2596 D ActivityManagerServiceImpl: checkThawTime uid=1001 report=Process ProcessRecord{591819d 16971:com.android.phone/1001} failed to complete startup
+12-16 04:51:09.941  2549 17055 I ActivityManager: Skipping duplicate ANR: com.android.server.am.ProcessErrorStateRecord@730a874 Process ProcessRecord{591819d 16971:com.android.phone/1001} failed to complete startup
+12-16 04:51:09.942  2549 17055 D ActivityManager: Completed ANR of com.android.phone in 4ms, latency 2ms (expired, only dump ANR app)
+12-16 04:51:11.021  2549  2596 W ActivityManager: Cold start com.android.phone(16971) use 12744ms in total. Process start use -838ms, bindApplication use13583ms, and it is timeout with bindApplication.
+12-16 04:51:11.021  2549  2596 D ActivityManagerServiceImpl: checkThawTime uid=1001 report=Process ProcessRecord{591819d 16971:com.android.phone/1001} failed to complete startup
+12-16 04:51:11.027  2549 17058 I ActivityManager: Skipping duplicate ANR: com.android.server.am.ProcessErrorStateRecord@730a874 Process ProcessRecord{591819d 16971:com.android.phone/1001} failed to complete startup
+12-16 04:51:11.027  2549 17058 D ActivityManager: Completed ANR of com.android.phone in 3ms, latency 2ms (expired, only dump ANR app)
+12-16 04:51:12.155  2549  2596 W ActivityManager: Cold start com.android.phone(16971) use 13878ms in total. Process start use -838ms, bindApplication use14716ms, and it is timeout with bindApplication.
+12-16 04:51:12.157  2549  2596 D ActivityManagerServiceImpl: checkThawTime uid=1001 report=Process ProcessRecord{591819d 16971:com.android.phone/1001} failed to complete startup
+12-16 04:51:12.163  2549 17082 I ActivityManager: Skipping duplicate ANR: com.android.server.am.ProcessErrorStateRecord@730a874 Process ProcessRecord{591819d 16971:com.android.phone/1001} failed to complete startup
+12-16 04:51:12.166  2549 17082 D ActivityManager: Completed ANR of com.android.phone in 5ms, latency 2ms (expired, only dump ANR app)
+12-16 04:51:12.440  2549  2596 W ActivityManager: Cold start com.android.phone(16971) use 14163ms in total. Process start use -838ms, bindApplication use15001ms, and it is timeout with bindApplication.
+12-16 04:51:12.440  2549  2596 D ActivityManagerServiceImpl: checkThawTime uid=1001 report=Process ProcessRecord{591819d 16971:com.android.phone/1001} failed to complete startup
+12-16 04:51:12.505  2549 17106 I ActivityManager: Skipping duplicate ANR: com.android.server.am.ProcessErrorStateRecord@730a874 Process ProcessRecord{591819d 16971:com.android.phone/1001} failed to complete startup
+12-16 04:51:12.505  2549 17106 D ActivityManager: Completed ANR of com.android.phone in 18ms, latency 47ms (expired, only dump ANR app)
+12-16 04:51:13.592  5504  5792 D MiSightJni: MiSight: Java_com_miui_misight_MiSight_nativeSendEvent enter called. '{"PackageName":"com.android.phone","Times":40}'
+12-16 04:51:13.592  5504  5792 D MiEvent : flatten EventId 901003005 -t 1797367873 -paraList {"PackageName":"com.android.phone","Times":40}
+12-16 04:51:13.592  5504  5792 D MiEvent : report:EventId 901003005 -t 1797367873 -paraList {"PackageName":"com.android.phone","Times":40} success
+12-16 04:51:13.593  5504  5792 W GeneralExceptionParser: packageName:com.android.phone
+12-16 04:51:13.593  5504  5792 D DigestGenerator: digest=============The device bootloader is unlocked;exp_appbootfailcom.android.phone
+12-16 04:51:13.604  1777  1849 D misight : Execute start execute sql /data/miuilog/misight/event.db:insert into event_info (event_id,version_id,occured_cnt,first_time,param_list,param_hash,expire,visible,time_id)  values ( 901003005,1,1,1797367873,'{"PackageName":"com.android.phone","Times":40}',1141317971497764681,0,0,12)
+12-16 04:51:13.612  5504  5792 W MQSEventManager: Handle ThirdParty stability event | pkg=com.android.phone, uid=-1, type=435, isSubscribe=false, inserted=false
+12-16 04:51:13.612  5504  5792 D MQSEventManager: send MSG_JUDGE_TRANSMISSION packageName com.android.phone
+12-16 04:51:13.613  1777  1849 D misight : Execute start execute sql /mnt/rescue/misight/event.db:insert into event_info (event_id,version_id,occured_cnt,first_time,param_list,param_hash,expire,visible,time_id)  values ( 901003005,1,1,1797367873,'{"PackageName":"com.android.phone","Times":40}',1141317971497764681,0,0,12)
+12-16 04:51:49.023  1924  1924 I adbd    : adbd service requested 'shell,v2,TERM=xterm-256color,raw:ps -A | grep -iE 'phone|ril|radio|qcril'; echo ===PHONE===; logcat -d | grep -iE 'LyraSdk|continuity_sdk|com.android.phone|ExtTelephony|FATAL' | tail -n 45; echo ===RADIO===; logcat -b radio -d | tail -n 45'
+12-16 04:51:49.023  1924  1924 I adbd    : in ShellService: ps -A | grep -iE 'phone|ril|radio|qcril'; echo ===PHONE===; logcat -d | grep -iE 'LyraSdk|continuity_sdk|com.android.phone|ExtTelephony|FATAL' | tail -n 45; echo ===RADIO===; logcat -b radio -d | tail -n 45
+===RADIO===
+12-16 04:50:58.135 16906 16906 D SmartDualSimSwitch: Enter mSmartDualSimFeatureSupported=true
+12-16 04:50:58.136 16906 16906 D SmartDualSimSwitch: init mUserDataEnabled=false,mLastInsertedSimCn=0
+12-16 04:50:58.143  2549  3885 W TelephonyRegistry: Pid 16906 has exceeded half the number of permissible registered listeners. Now at 64
+12-16 04:50:58.143  2549  3885 D TelephonyRegistry: listen oscl: mHasNotifySubscriptionInfoChangedOccurred==false no callback
+12-16 04:50:58.143 16906 16906 D SmartDualSimSwitch: registerAudioRecordingCallback
+12-16 04:50:58.144 16906 16906 D SmartDualSimSwitch: init isSmartDualSimOn=false
+12-16 04:50:58.145 16906 16906 D SmartDualSimSwitch: makeSmartDualSimSwitch
+12-16 04:50:58.145 16906 16906 D SmartDualSimSwitch: registerReEvaluateEvent()
+12-16 04:50:58.147 16906 16906 D PhoneSwitcher: PhoneSwitcher started
+12-16 04:50:58.148 16906 16906 D ProxyController: Constructor - Enter
+12-16 04:50:58.149 16906 16906 D ProxyController: clearTransaction
+12-16 04:50:58.149 16906 16906 D ProxyController: clearTransaction: phoneId=0 status=IDLE
+12-16 04:50:58.149 16906 16906 D ProxyController: clearTransaction: phoneId=1 status=IDLE
+12-16 04:50:58.150 16906 16906 D ProxyController: Constructor - Exit
+12-16 04:50:58.153 16906 16906 D QtiTelephonyComponentFactory: make QtiTelephonyNetworkProvider
+12-16 04:50:58.154  2549  3885 W TelephonyRegistry: Pid 16906 has exceeded half the number of permissible registered listeners. Now at 65
+12-16 04:50:58.154  2549  3885 D TelephonyRegistry: listen oscl: mHasNotifySubscriptionInfoChangedOccurred==false no callback
+12-16 04:50:58.157 16906 16906 D TNP     : registerNetworkOffer: [ Transports: CELLULAR|SATELLITE Capabilities: MMS&SUPL&DUN&FOTA&IMS&CBS&IA&RCS&XCAP&EIMS&INTERNET&NOT_RESTRICTED&TRUSTED&NOT_VPN&MCX&NOT_VCN_MANAGED&ENTERPRISE&VSIM&BIP&MMTEL&PRIORITIZE_LATENCY&PRIORITIZE_BANDWIDTH&NOT_BANDWIDTH_CONSTRAINED&PRIORITIZE_UNIFIED_COMMUNICATIONS&CAP_MICAR_APN1&CAP_MICAR_APN2&CAP_MICAR_APN3&CAP_MICAR_APN4 Specifier: <android.net.MatchAllNetworkSpecifier@0> EnterpriseId: 1&2&3&4&5 UnderlyingNetworks: Null]
+12-16 04:50:58.159  2549  3885 W TelephonyRegistry: Pid 16906 has exceeded half the number of permissible registered listeners. Now at 66
+12-16 04:50:58.160  2549  3885 D TelephonyRegistry: listen oscl: mHasNotifySubscriptionInfoChangedOccurred==false no callback
+12-16 04:50:58.162 16906 16906 D VirtualSimUtils: init mIsVirtualSimEnabled=false mVirtualSimStatus=2
+12-16 04:50:58.168  2549  3885 W TelephonyRegistry: Pid 16906 has exceeded half the number of permissible registered listeners. Now at 67
+12-16 04:50:58.168  2549  3885 D TelephonyRegistry: listen oscl: mHasNotifySubscriptionInfoChangedOccurred==false no callback
+12-16 04:50:58.168 16906 16906 D MiSatelliteNetworkFactory[0]: Registering NetworkFactory
+12-16 04:50:58.171  2549  3885 W TelephonyRegistry: Pid 16906 has exceeded half the number of permissible registered listeners. Now at 68
+12-16 04:50:58.171  2549  3885 D TelephonyRegistry: listen oscl: mHasNotifySubscriptionInfoChangedOccurred==false no callback
+12-16 04:50:58.171 16906 16906 D MiSatelliteNetworkFactory[1]: Registering NetworkFactory
+12-16 04:50:58.175 16906 16906 D QtiTelephonyComponentFactory:  makeExtTelephonyClasses
+12-16 04:50:58.178 16906 16906 D FeatureConnector: [ScbmHandler, 0] imsFeatureRemoved: reason=3
+12-16 04:50:58.179 16906 16906 D FeatureConnector: [ScbmHandler, 1] imsFeatureRemoved: reason=3
+12-16 04:50:58.179 16906 16906 D ExtTelephonyServiceImpl: init constructor, com.qualcomm.qti.internal.telephony.ExtTelephonyServiceImpl@574d3c
+12-16 04:50:58.179 16906 16906 D ExtTelephonyServiceImpl: ExtTelephonyServiceImpl: Adding IExtTelephony to ServiceManager as qti.radio.extphone
+12-16 04:50:58.182 16906 16906 D RcsProvisioningMonitor: RcsProvisioningMonitor created.
+12-16 04:50:58.183 16906 16937 D PinStorage: Have 0 platform-managed PINs.
+12-16 04:50:58.183 16906 16937 W CarrierConfigManager: Error getting config for subId -1 ICarrierConfigLoader is null
+12-16 04:50:58.183 16906 16937 W CarrierConfigManager: CarrierConfigLoader is not available.
+12-16 04:50:58.184 16906 16947 D SmsBroadcastUndelivered: finished scanning raw table in 343 ms
+12-16 04:50:58.184 16906 16906 D RcsStats: RcsStats created.
+12-16 04:50:58.185 16906 16906 D RcsProvisioningMonitor: init.
+12-16 04:50:58.188  2549  3338 W TelephonyRegistry: Pid 16906 has exceeded half the number of permissible registered listeners. Now at 69
+12-16 04:50:58.188  2549  3338 D TelephonyRegistry: listen oscl: mHasNotifySubscriptionInfoChangedOccurred==false no callback
+12-16 04:50:58.200  2549  3905 W TelephonyRegistry: Pid 16906 has exceeded half the number of permissible registered listeners. Now at 70
+12-16 04:50:58.200  2549  3905 D TelephonyRegistry: listen oscl: mHasNotifySubscriptionInfoChangedOccurred==false no callback
+12-16 04:50:58.202 16906 16963 W CarrierConfigManager: Error getting config for subId -1 ICarrierConfigLoader is null
+12-16 04:50:58.203 16906 16963 W CarrierConfigManager: Error getting config for subId -1 ICarrierConfigLoader is null
+PS D:\platform-tools>
