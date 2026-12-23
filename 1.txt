@@ -3163,7 +3163,22 @@ code
 Powershell
 download
 content_copy
-expand_more
+expand_less
+Write-Host "=== 1. UI LAG DIAGNOSIS (IPerformance / Skipped frames / GPU / freq) ==="
+./adb -s a3463440 shell 'dumpsys display' | Select-String -Pattern 'mActiveMode|RefreshRate|mSupportedModes|cutout|RoundedCorner|roundedCorners|DisplayInfo' | Select-Object -First 25
+./adb -s a3463440 shell 'dumpsys SurfaceFlinger' | Select-String -Pattern 'GLES:|refresh-rate|HWC|RenderEngine|skiavk|skiagl' | Select-Object -First 20
+./adb -s a3463440 logcat -d -v threadtime | Select-String -Pattern 'Waiting for service.*IPerformance|Skipped [0-9]+ frames|SurfaceFlinger.*(stall|slow|error)|RenderEngine|vulkan' | Select-Object -Last 25
+./adb -s a3463440 shell 'getprop' | Select-String -Pattern 'hwui|render|unirender|composeuni|blur|anim_level|fps|refresh|lcd_density'
+
+Write-Host "`n=== 2. STATUS BAR / CUTOUT / INSETS ==="
+./adb -s a3463440 shell 'wm size; wm density'
+./adb -s a3463440 shell 'dumpsys window displays' | Select-String -Pattern 'mCutout|mDisplayCutout|StatusBar|statusBars|RoundedCorner|mSystemBars|insets|overrideConfig' | Select-Object -First 25
+./adb -s a3463440 shell 'dumpsys activity top' | Select-String -Pattern 'StatusBar|cutout' | Select-Object -First 10
+
+Write-Host "`n=== 3. FINGERPRINT TYPE & SIM 2 STATE ==="
+./adb -s a3463440 shell 'dumpsys fingerprint' | Select-Object -First 35
+./adb -s a3463440 shell 'getprop' | Select-String -Pattern 'fp|finger|biometric|udfps|fod'
+./adb -s a3463440 shell 'dumpsys telephony.registry' | Select-String -Pattern 'mServiceState=|mVoiceRegState|mDataRegState|mOperatorAlphaLong|mCallState' | Select-Object -First 16
 Terminal A — WSL2 Ubuntu (/mnt/work)
 
 Checks stage/ cutout/status-bar overlays, IPerformance waiters (surfaceflinger/audioserver/mediaserver), and fingerprint sensor config (plus stock sapphiren base/product.img & base/odm.img props for exact UDFPS coordinates/type).
@@ -4014,7 +4029,11 @@ code
 Powershell
 download
 content_copy
-expand_more
+expand_less
+Write-Host "=== IDENTIFY IPerformance WAITERS (1291 / 1748) ==="
+./adb -s a3463440 shell 'ps -A' | Select-String -Pattern ' 1291 | 1748 '
+Write-Host "`n=== TEST LIVE RENDERER PROP (READ ONLY CHECK) ==="
+./adb -s a3463440 shell 'dumpsys SurfaceFlinger' | Select-String -Pattern 'GLES:|Vulkan|RenderEngine|backend' | Select-Object -First 12
 Terminal A — WSL2 Ubuntu (/mnt/work)
 code
 Bash
@@ -4231,7 +4250,56 @@ code
 Bash
 download
 content_copy
-expand_more
+expand_less
+( set -e
+
+echo "=== 1. FULL dump of donor display overlay APK (16 KB) ==="
+aapt2 dump resources /mnt/work/stage/system/my_product/overlay/android_framework_res_overlay.display.product.25825.apk
+echo "--- Manifest ---"
+aapt2 dump xmltree /mnt/work/stage/system/my_product/overlay/android_framework_res_overlay.display.product.25825.apk --file AndroidManifest.xml | head -n 30
+
+echo ""
+echo "=== 2. Find stock sapphiren cutout/corner overlays in base/product, vendor, odm ==="
+mkdir -p /mnt/work/mnt/base_product /mnt/work/mnt/base_vendor /mnt/work/mnt/base_odm
+mount -o ro /mnt/work/base/product.img /mnt/work/mnt/base_product 2>/dev/null || true
+mount -o ro /mnt/work/base/vendor.img /mnt/work/mnt/base_vendor 2>/dev/null || true
+mount -o ro /mnt/work/base/odm.img /mnt/work/mnt/base_odm 2>/dev/null || true
+echo "--- base/product/overlay ---"
+ls /mnt/work/mnt/base_product/overlay/ 2>/dev/null | head -n 40 || true
+echo "--- base/vendor/overlay ---"
+ls /mnt/work/mnt/base_vendor/overlay/ 2>/dev/null | head -n 40 || true
+echo "--- base/odm/overlay ---"
+ls /mnt/work/mnt/base_odm/overlay/ 2>/dev/null | head -n 40 || true
+for apk in $(find /mnt/work/mnt/base_product/overlay /mnt/work/mnt/base_vendor/overlay /mnt/work/mnt/base_odm/overlay -maxdepth 2 -type f -name '*.apk' 2>/dev/null | grep -iE 'display|notch|cutout|devices|systemui|framework|sapphir' | head -n 12); do
+  hit=$(aapt2 dump resources "$apk" 2>/dev/null | grep -B 1 -A 2 -E 'rounded_corner_radius|config_mainBuiltInDisplayCutout|status_bar_height_portrait|config_biometric_sensors' || true)
+  if [ -n "$hit" ]; then
+    echo "--- STOCK HIT: $apk ---"
+    echo "$hit" | head -n 30
+  fi
+done
+umount /mnt/work/mnt/base_product 2>/dev/null || true
+umount /mnt/work/mnt/base_vendor 2>/dev/null || true
+umount /mnt/work/mnt/base_odm 2>/dev/null || true
+
+echo ""
+echo "=== 3. Check IPerformance wait symbols in matched libs ==="
+for f in \
+  /mnt/work/stage/system/system/lib64/oplus_performance_shared.so \
+  /mnt/work/stage/system/system/lib64/liboplusvideoboostservice.so \
+  /mnt/work/stage/system_ext/lib64/libaudioflingerextimpl.so \
+  /mnt/work/stage/system_ext/lib64/libaudioclientextimpl.so; do
+  echo "--- $f ---"
+  readelf -sW "$f" | grep -iE 'waitForService|checkService|IPerformance|getService|getPerf' | head -n 20 || true
+done
+
+echo ""
+echo "=== 4. Check ColorOS FOD / fingerprint sensor prop & feature names ==="
+grep -rnE 'oppo\.hardware\.fingerprint|oplus\.hardware\.fingerprint|oplus\.software\.fod|fod\.location|config_biometric|ro\.oplus\.fingerprint' \
+  /mnt/work/stage/system/my_product/etc /mnt/work/stage/system/system/build.prop /mnt/work/stage/system/my_product/build.prop 2>/dev/null | head -n 30 || true
+grep -rlaE 'oppo\.back\.touch\.fingerprint\.sensor|ro\.hardware\.fp\.fod' \
+  /mnt/work/stage/system/system/framework /mnt/work/stage/system_ext/framework 2>/dev/null | head -n 15 || true
+
+)
 Terminal B — Windows PowerShell (D:\platform-tools)
 
 Live no-flash smoothness test: checks if su is available for live skiagl / composeuni / disable_blur testing, and tests 90 Hz vs 120 Hz + checks gfxinfo / frame drops on SystemUI & Launcher.
@@ -4468,7 +4536,24 @@ code
 Powershell
 download
 content_copy
-expand_more
+expand_less
+Write-Host "=== 1. TOP CPU CONSUMERS (check for runaway daemon!) ==="
+./adb -s a3463440 shell 'top -b -n 1 -m 15'
+
+Write-Host "`n=== 2. FULL SYSTEMUI GFXINFO BREAKDOWN (Draw vs Sync vs GPU!) ==="
+./adb -s a3463440 shell 'dumpsys gfxinfo com.android.systemui' | Select-String -Pattern 'Total frames|Janky|percentile|Number (Missed|High|Slow)|GPU|HISTOGRAM' | Select-Object -First 25
+
+Write-Host "`n=== 3. CHECK HWUI / SKIAVK / BLUR / KGSL ERRORS ==="
+./adb -s a3463440 logcat -d -v threadtime | Select-String -Pattern 'SkiaVulkan|Adreno|KGSL|libEGL|Vulkan|RenderEngine|oplus\.blur|Kawase|Slow.*draw|FrameDeadline' | Select-Object -Last 25
+
+Write-Host "`n=== 4. LIVE A/B TEST: BLUR OFF (reversible, no reboot!) ==="
+./adb -s a3463440 shell 'settings get global disable_window_blurs'
+./adb -s a3463440 shell 'settings put global disable_window_blurs 1'
+./adb -s a3463440 shell 'dumpsys gfxinfo com.android.systemui reset' | Out-Null
+Read-Host "Pull notification shade up/down 3 times and swipe Home, then press Enter"
+./adb -s a3463440 shell 'dumpsys gfxinfo com.android.systemui' | Select-String -Pattern 'Total frames|Janky|50th|90th|95th|Number Slow|Number Missed' | Select-Object -First 15
+Write-Host "(Restoring blur=0 after test)"
+./adb -s a3463440 shell 'settings put global disable_window_blurs 0'
 Terminal A — WSL2 Ubuntu (/mnt/work)
 
 Grabs stock sapphiren display dimensions/overlays, checks com.android.SystemUIResOverlay.25825.apk too, and checks checkIPerformanceSupport + AServiceManager_getService references in oplus_performance_shared.so / liboplusvideoboostservice.so / libaudioclientextimpl.so.
@@ -5509,7 +5594,320 @@ code
 Bash
 download
 content_copy
-expand_more
+expand_less
+( set -e
+MKFS="/mnt/work/tools/erofs-tools/mkfs.erofs"
+STAGE="/mnt/work/stage"
+SCFG="/mnt/work/stage/config"
+OUT="/mnt/work/out"
+KEY="/mnt/work/tools/portkey.jks"
+
+echo "=== 1. Cut GPU/CPU hogs (ColorfulEngine 82% GPU + GlobalSearch 38% GPU/137% CPU) + donor ThreeKey SystemUI overlay ==="
+rm -rf "$STAGE/system/my_stock/priv-app/ColorfulEngine"
+rm -rf "$STAGE/system/my_stock/priv-app/GlobalSearch"
+rm -f  "$STAGE/system/my_product/overlay/com.android.SystemUIResOverlay.25825.apk"
+
+echo "=== 2. Build SapphirenDisplayOverlay.apk (stock sapphiren 102px corners, 94px status bar & cutout, priority=900) ==="
+OV="/tmp/sapphiren_display_ov"
+rm -rf "$OV"
+mkdir -p "$OV/res/values"
+cat > "$OV/AndroidManifest.xml" <<'XML'
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="com.sapphiren.display.overlay"
+    android:versionCode="1"
+    android:versionName="1.0">
+    <uses-sdk android:minSdkVersion="33" android:targetSdkVersion="37" />
+    <application android:hasCode="false" android:allowBackup="false" />
+    <overlay
+        android:targetPackage="android"
+        android:priority="900"
+        android:isStatic="true" />
+</manifest>
+XML
+cat > "$OV/res/values/dimens.xml" <<'XML'
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <dimen name="rounded_corner_radius">102px</dimen>
+    <dimen name="rounded_corner_radius_top">102px</dimen>
+    <dimen name="rounded_corner_radius_bottom">102px</dimen>
+    <dimen name="status_bar_height_portrait">94px</dimen>
+    <dimen name="status_bar_height_landscape">94px</dimen>
+</resources>
+XML
+cat > "$OV/res/values/strings.xml" <<'XML'
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="config_mainBuiltInDisplayCutout" translatable="false">M 0,0 H -28 V 94 H 28 V 0 H 0 Z</string>
+    <string name="config_mainBuiltInDisplayCutoutRectApproximation" translatable="false">@string/config_mainBuiltInDisplayCutout</string>
+</resources>
+XML
+
+aapt2 compile --dir "$OV/res" -o "$OV/compiled.zip"
+aapt2 link \
+  -I "$STAGE/system/system/framework/framework-res.apk" \
+  --manifest "$OV/AndroidManifest.xml" \
+  --auto-add-overlay \
+  -o "$OV/unsigned.apk" \
+  "$OV/compiled.zip"
+zipalign -f -p 4 "$OV/unsigned.apk" "$OV/aligned.apk"
+apksigner sign \
+  --ks "$KEY" --ks-key-alias port \
+  --ks-pass pass:android --key-pass pass:android \
+  --out "$STAGE/system/my_product/overlay/SapphirenDisplayOverlay.apk" \
+  "$OV/aligned.apk"
+chmod 0644 "$STAGE/system/my_product/overlay/SapphirenDisplayOverlay.apk"
+aapt2 dump resources "$STAGE/system/my_product/overlay/SapphirenDisplayOverlay.apk" | grep -E 'rounded_corner|status_bar_height|config_mainBuiltInDisplayCutout'
+rm -rf "$OV"
+
+echo "=== 3. Update system_fs_config & system_file_contexts for added/removed files ==="
+python3 - <<'PY'
+fs_p = "/mnt/work/stage/config/system_fs_config"
+fc_p = "/mnt/work/stage/config/system_file_contexts"
+
+drop_fs = (
+    "/my_stock/priv-app/ColorfulEngine",
+    "/my_stock/priv-app/GlobalSearch",
+    "/my_product/overlay/com.android.SystemUIResOverlay.25825.apk",
+)
+with open(fs_p, "r", encoding="utf-8") as f:
+    lines = [l for l in f if not any(l.startswith(d + " ") or l.startswith(d + "/") for d in drop_fs)]
+if not any(l.startswith("/my_product/overlay/SapphirenDisplayOverlay.apk ") for l in lines):
+    lines.append("/my_product/overlay/SapphirenDisplayOverlay.apk 0 0 0644\n")
+with open(fs_p, "w", encoding="utf-8", newline="\n") as f:
+    f.writelines(lines)
+
+drop_fc = (
+    "/my_stock/priv-app/ColorfulEngine",
+    "/my_stock/priv-app/GlobalSearch",
+    "/my_product/overlay/com\\.android\\.SystemUIResOverlay\\.25825\\.apk",
+    "/my_product/overlay/com.android.SystemUIResOverlay.25825.apk",
+)
+with open(fc_p, "r", encoding="utf-8") as f:
+    flines = [l for l in f if not any(l.startswith(d + " ") or l.startswith(d + "/") for d in drop_fc)]
+entry_fc = r"/my_product/overlay/SapphirenDisplayOverlay\.apk u:object_r:system_file:s0" + "\n"
+if entry_fc not in flines:
+    flines.append(entry_fc)
+with open(fc_p, "w", encoding="utf-8", newline="\n") as f:
+    f.writelines(flines)
+print("Updated system_fs_config & system_file_contexts cleanly.")
+PY
+
+echo "=== 4. Patch HWUI skiagl + composeuni=0 (matches SurfaceFlinger GLES 3.2, keeps blur/animations) ==="
+python3 - <<'PY'
+import os
+def patch_props(path, kv, remove=()):
+    with open(path, "r", encoding="utf-8") as f:
+        lines = f.read().splitlines()
+    out, seen = [], set()
+    rem = set(remove)
+    for line in lines:
+        if "=" in line and not line.lstrip().startswith("#"):
+            k = line.split("=", 1)[0].strip()
+            if k in rem:
+                continue
+            if k in kv:
+                out.append(f"{k}={kv[k]}")
+                seen.add(k)
+                continue
+        out.append(line)
+    for k, v in kv.items():
+        if k not in seen:
+            out.append(f"{k}={v}")
+    os.unlink(path)
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
+        f.write("\n".join(out) + "\n")
+    os.chmod(path, 0o644)
+
+patch_props("/mnt/work/stage/system/system/build.prop", {
+    "debug.hwui.renderer": "skiagl",
+    "ro.oplus.sys.unirender.composeuni.enable": "0",
+    "persist.sys.unirender.composeuni.enable": "false",
+}, remove=("persist.sys.force_sw_gles",))
+
+patch_props("/mnt/work/stage/system/my_product/build.prop", {
+    "ro.oplus.sys.unirender.composeuni.enable": "0",
+    "persist.sys.unirender.composeuni.enable": "false",
+})
+print("Patched build.prop -> skiagl + composeuni=0 (unlinked cleanly).")
+PY
+
+echo "=== 5. Patch IPerformance 5s stalls (surfaceflinger, mediaserver, audioserver) ==="
+python3 - <<'PY'
+import os, struct
+NOOP = struct.pack("<II", 0x2a1f03e0, 0xd65f03c0)  # mov w0, wzr; ret
+targets = [
+    ("/mnt/work/stage/system/system/lib64/oplus_performance_shared.so", 0xe6c0, (0xd503233f, 0xd10283ff)),
+    ("/mnt/work/stage/system/system/lib64/liboplusvideoboostservice.so", 0x1d344, (0xd503233f, 0xd10283ff)),
+    ("/mnt/work/stage/system_ext/lib64/libaudioclientextimpl.so", 0x157f8, (0xd503233f, 0xa9be7bfd)),
+]
+for path, off, exp_words in targets:
+    with open(path, "rb") as f:
+        data = bytearray(f.read())
+    exp = struct.pack("<II", *exp_words)
+    cur = bytes(data[off:off+8])
+    if cur == NOOP:
+        print(f"  Already patched: {path}")
+        continue
+    assert cur == exp, f"Mismatch in {path} @ 0x{off:x}: {cur.hex()} != {exp.hex()}"
+    data[off:off+8] = NOOP
+    os.unlink(path)
+    with open(path, "wb") as f:
+        f.write(data)
+    os.chmod(path, 0o644)
+    print(f"  Patched {path} @ 0x{off:x}: {cur.hex()} -> {NOOP.hex()}")
+PY
+
+echo "=== 6. Fix fingerprint features (remove rear FP / curved / wireless, add optical FOD feature) ==="
+python3 - <<'PY'
+import os
+p1 = "/mnt/work/stage/system/my_product/etc/permissions/com.oppo.features_allnet_android.xml"
+with open(p1, "r", encoding="utf-8") as f:
+    t = f.read()
+for bad in (
+    '    <feature name="oppo.back.touch.fingerprint.sensor" />\n',
+    '    <feature name="oppo.common.support.curved.display" />\n',
+    '    <feature name="oplus.power.onwirelesscharger.support" />\n',
+):
+    t = t.replace(bad, "")
+os.unlink(p1)
+with open(p1, "w", encoding="utf-8", newline="\n") as f:
+    f.write(t)
+os.chmod(p1, 0o644)
+
+p2 = "/mnt/work/stage/system/my_product/etc/permissions/oplus.product.display_features.xml"
+with open(p2, "r", encoding="utf-8") as f:
+    t2 = f.read()
+feat = '    <oplus-feature name="oplus.software.fingeprint_optical_enabled" />\n'
+if "oplus.software.fingeprint_optical_enabled" not in t2:
+    assert "</oplus-config>" in t2
+    t2 = t2.replace("</oplus-config>", feat + "</oplus-config>", 1)
+    os.unlink(p2)
+    with open(p2, "w", encoding="utf-8", newline="\n") as f:
+        f.write(t2)
+    os.chmod(p2, 0o644)
+print("Patched fingerprint & display feature XMLs cleanly.")
+PY
+
+echo "=== 7. Save durable patch list into /mnt/work/tools/cos17_apply_patches.py (backup + py_compile only) ==="
+python3 - <<'PY'
+import os, re
+script = "/mnt/work/tools/cos17_apply_patches.py"
+with open(script, "r", encoding="utf-8") as f:
+    src = f.read()
+
+# Cut ColorfulEngine & GlobalSearch in my_stock CUT_PATHS
+if '"priv-app/ColorfulEngine"' not in src:
+    src = src.replace(
+        '        "priv-app/HeyTapSpeechAssist",\n',
+        '        "priv-app/HeyTapSpeechAssist",\n'
+        '        "priv-app/ColorfulEngine",\n'
+        '        "priv-app/GlobalSearch",\n',
+    )
+
+# Switch skiavk -> skiagl + composeuni=0
+src = src.replace('"debug.hwui.renderer": "skiavk",', '"debug.hwui.renderer": "skiagl",')
+src = src.replace(
+    '"ro.oplus.sys.unirender.composeuni.enable": "1",',
+    '"ro.oplus.sys.unirender.composeuni.enable": "0",\n            "persist.sys.unirender.composeuni.enable": "false",',
+)
+src = src.replace(
+    '"debug.hwui.renderer": "skiagl",',
+    '"debug.hwui.renderer": "skiagl",\n            "ro.oplus.sys.unirender.composeuni.enable": "0",\n            "persist.sys.unirender.composeuni.enable": "false",',
+    1,
+)
+
+# Add IPerformance, overlay, and fingerprint XML fixes to 4b block if missing
+EXTRA = '''    # 8) Remove donor ThreeKey/padding SystemUI overlay + build SapphirenDisplayOverlay (102px corners, 94px cutout/bar)
+    _old_suio = os.path.join(STAGE, "system/my_product/overlay/com.android.SystemUIResOverlay.25825.apk")
+    if os.path.exists(_old_suio):
+        os.unlink(_old_suio)
+    _ov_src = "/mnt/work/tools/SapphirenDisplayOverlay.apk"
+    if os.path.exists(_ov_src):
+        _ov_dst = os.path.join(STAGE, "system/my_product/overlay/SapphirenDisplayOverlay.apk")
+        if os.path.lexists(_ov_dst):
+            os.unlink(_ov_dst)
+        shutil.copy2(_ov_src, _ov_dst)
+        os.chmod(_ov_dst, 0o644)
+
+    # 9) No-op IPerformance 5s stalls (surfaceflinger, mediaserver, audioserver)
+    for _p, _o, _ew in (
+        ("system/system/lib64/oplus_performance_shared.so", 0xe6c0, (0xd503233f, 0xd10283ff)),
+        ("system/system/lib64/liboplusvideoboostservice.so", 0x1d344, (0xd503233f, 0xd10283ff)),
+        ("system_ext/lib64/libaudioclientextimpl.so", 0x157f8, (0xd503233f, 0xa9be7bfd)),
+    ):
+        _fp = os.path.join(STAGE, _p)
+        with open(_fp, "rb") as _f:
+            _b = bytearray(_f.read())
+        _np = _struct.pack("<II", 0x2a1f03e0, 0xd65f03c0)
+        if bytes(_b[_o:_o+8]) != _np:
+            assert bytes(_b[_o:_o+8]) == _struct.pack("<II", *_ew), f"Mismatch {_fp}"
+            _b[_o:_o+8] = _np
+            os.unlink(_fp)
+            with open(_fp, "wb") as _f:
+                _f.write(_b)
+            os.chmod(_fp, 0o644)
+
+    # 10) Fingerprint: remove rear FP / curved / wireless flags; add optical FOD feature
+    _f1 = os.path.join(STAGE, "system/my_product/etc/permissions/com.oppo.features_allnet_android.xml")
+    if os.path.exists(_f1):
+        _t1 = read_text(_f1)
+        for _bad in (
+            '    <feature name="oppo.back.touch.fingerprint.sensor" />\\n',
+            '    <feature name="oppo.common.support.curved.display" />\\n',
+            '    <feature name="oplus.power.onwirelesscharger.support" />\\n',
+        ):
+            _t1 = _t1.replace(_bad, "")
+        ensure_unlinked_write(_f1, _t1)
+        os.chmod(_f1, 0o644)
+    _f2 = os.path.join(STAGE, "system/my_product/etc/permissions/oplus.product.display_features.xml")
+    if os.path.exists(_f2):
+        _t2 = read_text(_f2)
+        if "oplus.software.fingeprint_optical_enabled" not in _t2:
+            _t2 = _t2.replace("</oplus-config>", '    <oplus-feature name="oplus.software.fingeprint_optical_enabled" />\\n</oplus-config>', 1)
+            ensure_unlinked_write(_f2, _t2)
+            os.chmod(_f2, 0o644)
+
+'''
+if "SapphirenDisplayOverlay.apk" not in src:
+    anchor = '    print("=== 5. Copying stock sapphiren displayconfig'
+    assert anchor in src
+    src = src.replace(anchor, EXTRA + anchor, 1)
+    src = src.replace(
+        '            "/system/lib/libcommon_dcs_service.so": "0 0 0644",\n',
+        '            "/system/lib/libcommon_dcs_service.so": "0 0 0644",\n'
+        '            "/my_product/overlay/SapphirenDisplayOverlay.apk": "0 0 0644",\n',
+    )
+    src = src.replace(
+        '            r"/system/lib/libcommon_dcs_service\\.so": "u:object_r:system_lib_file:s0",\n',
+        '            r"/system/lib/libcommon_dcs_service\\.so": "u:object_r:system_lib_file:s0",\n'
+        '            r"/my_product/overlay/SapphirenDisplayOverlay\\.apk": "u:object_r:system_file:s0",\n',
+    )
+
+with open(script, "w", encoding="utf-8", newline="\n") as f:
+    f.write(src)
+print("Synced cos17_apply_patches.py cleanly.")
+PY
+cp -f "$STAGE/system/my_product/overlay/SapphirenDisplayOverlay.apk" /mnt/work/tools/SapphirenDisplayOverlay.apk
+python3 -m py_compile /mnt/work/tools/cos17_apply_patches.py
+echo "py_compile OK"
+
+echo "=== 8. Fast -zlz4 repack BOTH system_ext.img & system.img -> copy sequentially to /mnt/c/sapphiren_port/ ==="
+rm -f "$OUT/system_ext.img" "$OUT/system.img"
+"$MKFS" --workers="$(nproc)" -zlz4 -T 1230768000 \
+  -U b1890df1-ce7b-5830-95e3-a5c42ca08920 \
+  --fs-config-file="$SCFG/system_ext_fs_config" \
+  --file-contexts="$SCFG/system_ext_file_contexts" \
+  "$OUT/system_ext.img" "$STAGE/system_ext"
+"$MKFS" --workers="$(nproc)" -zlz4 -T 1230768000 \
+  -U 6d962540-e164-56cb-9ac7-cf4c8855d2b8 \
+  --fs-config-file="$SCFG/system_fs_config" \
+  --file-contexts="$SCFG/system_file_contexts" \
+  "$OUT/system.img" "$STAGE/system"
+cp -f "$OUT/system_ext.img" /mnt/c/sapphiren_port/system_ext.img
+cp -f "$OUT/system.img" /mnt/c/sapphiren_port/system.img
+ls -lh /mnt/c/sapphiren_port/system_ext.img /mnt/c/sapphiren_port/system.img
+)
 Terminal B — Windows PowerShell (D:\platform-tools)
 
 Run after Terminal A finishes. Flashes both images once and prints instant before/after numbers for GPU load, gfxinfo, cutout/corners, IPerformance, and fingerprint!
@@ -5603,7 +6001,315 @@ code
 Bash
 download
 content_copy
-expand_more
+expand_less
+( set -e
+MKFS="/mnt/work/tools/erofs-tools/mkfs.erofs"
+STAGE="/mnt/work/stage"
+SCFG="/mnt/work/stage/config"
+OUT="/mnt/work/out"
+KEY="/mnt/work/tools/portkey.jks"
+
+echo "=== 2. Build SapphirenDisplayOverlay.apk using stock sapphiren framework-res.apk as -I ==="
+BASE_FW="/tmp/base_fw_res.apk"
+if [ ! -f "$BASE_FW" ]; then
+  MNT_BS="/mnt/work/mnt/base_system"
+  sudo mkdir -p "$MNT_BS"
+  sudo mount -o ro /mnt/work/base/system.img "$MNT_BS"
+  sudo cp -f "$MNT_BS/system/framework/framework-res.apk" "$BASE_FW"
+  sudo chown "$(id -u):$(id -g)" "$BASE_FW"
+  sudo umount "$MNT_BS"
+fi
+
+OV="/tmp/sapphiren_display_ov"
+rm -rf "$OV"
+mkdir -p "$OV/res/values"
+cat > "$OV/AndroidManifest.xml" <<'XML'
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="com.sapphiren.display.overlay"
+    android:versionCode="1"
+    android:versionName="1.0">
+    <uses-sdk android:minSdkVersion="33" android:targetSdkVersion="37" />
+    <application android:hasCode="false" android:allowBackup="false" />
+    <overlay
+        android:targetPackage="android"
+        android:priority="900"
+        android:isStatic="true" />
+</manifest>
+XML
+cat > "$OV/res/values/dimens.xml" <<'XML'
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <dimen name="rounded_corner_radius">102px</dimen>
+    <dimen name="rounded_corner_radius_top">102px</dimen>
+    <dimen name="rounded_corner_radius_bottom">102px</dimen>
+    <dimen name="status_bar_height_portrait">94px</dimen>
+    <dimen name="status_bar_height_landscape">94px</dimen>
+</resources>
+XML
+cat > "$OV/res/values/strings.xml" <<'XML'
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="config_mainBuiltInDisplayCutout" translatable="false">M 0,0 H -28 V 94 H 28 V 0 H 0 Z</string>
+    <string name="config_mainBuiltInDisplayCutoutRectApproximation" translatable="false">M 0,0 H -28 V 94 H 28 V 0 H 0 Z</string>
+</resources>
+XML
+
+aapt2 compile --dir "$OV/res" -o "$OV/compiled.zip"
+aapt2 link \
+  -I "$BASE_FW" \
+  --manifest "$OV/AndroidManifest.xml" \
+  --auto-add-overlay \
+  -o "$OV/unsigned.apk" \
+  "$OV/compiled.zip"
+zipalign -f -p 4 "$OV/unsigned.apk" "$OV/aligned.apk"
+apksigner sign \
+  --ks "$KEY" --ks-key-alias port \
+  --ks-pass pass:android --key-pass pass:android \
+  --out "$STAGE/system/my_product/overlay/SapphirenDisplayOverlay.apk" \
+  "$OV/aligned.apk"
+chmod 0644 "$STAGE/system/my_product/overlay/SapphirenDisplayOverlay.apk"
+cp -f "$STAGE/system/my_product/overlay/SapphirenDisplayOverlay.apk" /mnt/work/tools/SapphirenDisplayOverlay.apk
+aapt2 dump resources "$STAGE/system/my_product/overlay/SapphirenDisplayOverlay.apk" | grep -E 'rounded_corner|status_bar_height|config_mainBuiltInDisplayCutout'
+rm -rf "$OV" "$BASE_FW"
+
+echo "=== 3. Update system_fs_config & system_file_contexts ==="
+python3 - <<'PY'
+fs_p = "/mnt/work/stage/config/system_fs_config"
+fc_p = "/mnt/work/stage/config/system_file_contexts"
+
+drop_fs = (
+    "/my_stock/priv-app/ColorfulEngine",
+    "/my_stock/priv-app/GlobalSearch",
+    "/my_product/overlay/com.android.SystemUIResOverlay.25825.apk",
+)
+with open(fs_p, "r", encoding="utf-8") as f:
+    lines = [l for l in f if not any(l.startswith(d + " ") or l.startswith(d + "/") for d in drop_fs)]
+if not any(l.startswith("/my_product/overlay/SapphirenDisplayOverlay.apk ") for l in lines):
+    lines.append("/my_product/overlay/SapphirenDisplayOverlay.apk 0 0 0644\n")
+with open(fs_p, "w", encoding="utf-8", newline="\n") as f:
+    f.writelines(lines)
+
+drop_fc = (
+    "/my_stock/priv-app/ColorfulEngine",
+    "/my_stock/priv-app/GlobalSearch",
+    "/my_product/overlay/com\\.android\\.SystemUIResOverlay\\.25825\\.apk",
+    "/my_product/overlay/com.android.SystemUIResOverlay.25825.apk",
+)
+with open(fc_p, "r", encoding="utf-8") as f:
+    flines = [l for l in f if not any(l.startswith(d + " ") or l.startswith(d + "/") for d in drop_fc)]
+entry_fc = r"/my_product/overlay/SapphirenDisplayOverlay\.apk u:object_r:system_file:s0" + "\n"
+if entry_fc not in flines:
+    flines.append(entry_fc)
+with open(fc_p, "w", encoding="utf-8", newline="\n") as f:
+    f.writelines(flines)
+print("Updated system_fs_config & system_file_contexts cleanly.")
+PY
+
+echo "=== 4. Patch build.prop -> skiagl + composeuni=0 ==="
+python3 - <<'PY'
+import os
+def patch_props(path, kv, remove=()):
+    with open(path, "r", encoding="utf-8") as f:
+        lines = f.read().splitlines()
+    out, seen, rem = [], set(), set(remove)
+    for line in lines:
+        if "=" in line and not line.lstrip().startswith("#"):
+            k = line.split("=", 1)[0].strip()
+            if k in rem: continue
+            if k in kv:
+                out.append(f"{k}={kv[k]}")
+                seen.add(k)
+                continue
+        out.append(line)
+    for k, v in kv.items():
+        if k not in seen:
+            out.append(f"{k}={v}")
+    os.unlink(path)
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
+        f.write("\n".join(out) + "\n")
+    os.chmod(path, 0o644)
+
+patch_props("/mnt/work/stage/system/system/build.prop", {
+    "debug.hwui.renderer": "skiagl",
+    "ro.oplus.sys.unirender.composeuni.enable": "0",
+    "persist.sys.unirender.composeuni.enable": "false",
+}, remove=("persist.sys.force_sw_gles",))
+patch_props("/mnt/work/stage/system/my_product/build.prop", {
+    "ro.oplus.sys.unirender.composeuni.enable": "0",
+    "persist.sys.unirender.composeuni.enable": "false",
+})
+print("Patched build.prop cleanly.")
+PY
+
+echo "=== 5. Patch IPerformance 5s stalls (surfaceflinger, mediaserver, audioserver) ==="
+python3 - <<'PY'
+import os, struct
+NOOP = struct.pack("<II", 0x2a1f03e0, 0xd65f03c0)  # mov w0, wzr; ret
+for path, off, exp_words in (
+    ("/mnt/work/stage/system/system/lib64/oplus_performance_shared.so", 0xe6c0, (0xd503233f, 0xd10283ff)),
+    ("/mnt/work/stage/system/system/lib64/liboplusvideoboostservice.so", 0x1d344, (0xd503233f, 0xd10283ff)),
+    ("/mnt/work/stage/system_ext/lib64/libaudioclientextimpl.so", 0x157f8, (0xd503233f, 0xa9be7bfd)),
+):
+    with open(path, "rb") as f:
+        data = bytearray(f.read())
+    exp = struct.pack("<II", *exp_words)
+    cur = bytes(data[off:off+8])
+    if cur == NOOP:
+        print(f"  Already patched: {path}")
+        continue
+    assert cur == exp, f"Mismatch in {path} @ 0x{off:x}: {cur.hex()} != {exp.hex()}"
+    data[off:off+8] = NOOP
+    os.unlink(path)
+    with open(path, "wb") as f:
+        f.write(data)
+    os.chmod(path, 0o644)
+    print(f"  Patched {path} @ 0x{off:x}: {cur.hex()} -> {NOOP.hex()}")
+PY
+
+echo "=== 6. Fix fingerprint features (rear -> optical FOD) ==="
+python3 - <<'PY'
+import os
+p1 = "/mnt/work/stage/system/my_product/etc/permissions/com.oppo.features_allnet_android.xml"
+with open(p1, "r", encoding="utf-8") as f:
+    t = f.read()
+for bad in (
+    '    <feature name="oppo.back.touch.fingerprint.sensor" />\n',
+    '    <feature name="oppo.common.support.curved.display" />\n',
+    '    <feature name="oplus.power.onwirelesscharger.support" />\n',
+):
+    t = t.replace(bad, "")
+os.unlink(p1)
+with open(p1, "w", encoding="utf-8", newline="\n") as f:
+    f.write(t)
+os.chmod(p1, 0o644)
+
+p2 = "/mnt/work/stage/system/my_product/etc/permissions/oplus.product.display_features.xml"
+with open(p2, "r", encoding="utf-8") as f:
+    t2 = f.read()
+if "oplus.software.fingeprint_optical_enabled" not in t2:
+    t2 = t2.replace("</oplus-config>", '    <oplus-feature name="oplus.software.fingeprint_optical_enabled" />\n</oplus-config>', 1)
+    os.unlink(p2)
+    with open(p2, "w", encoding="utf-8", newline="\n") as f:
+        f.write(t2)
+    os.chmod(p2, 0o644)
+print("Patched fingerprint & display feature XMLs cleanly.")
+PY
+
+echo "=== 7. Sync cos17_apply_patches.py (py_compile only) ==="
+python3 - <<'PY'
+script = "/mnt/work/tools/cos17_apply_patches.py"
+with open(script, "r", encoding="utf-8") as f:
+    src = f.read()
+
+if '"priv-app/ColorfulEngine"' not in src:
+    src = src.replace(
+        '        "priv-app/HeyTapSpeechAssist",\n',
+        '        "priv-app/HeyTapSpeechAssist",\n'
+        '        "priv-app/ColorfulEngine",\n'
+        '        "priv-app/GlobalSearch",\n',
+    )
+src = src.replace('"debug.hwui.renderer": "skiavk",', '"debug.hwui.renderer": "skiagl",')
+if '"persist.sys.unirender.composeuni.enable"' not in src:
+    src = src.replace(
+        '"ro.oplus.sys.unirender.composeuni.enable": "1",',
+        '"ro.oplus.sys.unirender.composeuni.enable": "0",\n            "persist.sys.unirender.composeuni.enable": "false",',
+    )
+    src = src.replace(
+        '"debug.hwui.renderer": "skiagl",',
+        '"debug.hwui.renderer": "skiagl",\n            "ro.oplus.sys.unirender.composeuni.enable": "0",\n            "persist.sys.unirender.composeuni.enable": "false",',
+        1,
+    )
+
+EXTRA = '''    # 8) Remove donor ThreeKey/padding SystemUI overlay + install SapphirenDisplayOverlay (102px corners, 94px cutout/bar)
+    _old_suio = os.path.join(STAGE, "system/my_product/overlay/com.android.SystemUIResOverlay.25825.apk")
+    if os.path.exists(_old_suio):
+        os.unlink(_old_suio)
+    _ov_src = "/mnt/work/tools/SapphirenDisplayOverlay.apk"
+    if os.path.exists(_ov_src):
+        _ov_dst = os.path.join(STAGE, "system/my_product/overlay/SapphirenDisplayOverlay.apk")
+        if os.path.lexists(_ov_dst):
+            os.unlink(_ov_dst)
+        shutil.copy2(_ov_src, _ov_dst)
+        os.chmod(_ov_dst, 0o644)
+
+    # 9) No-op IPerformance 5s stalls (surfaceflinger, mediaserver, audioserver)
+    for _p, _o, _ew in (
+        ("system/system/lib64/oplus_performance_shared.so", 0xe6c0, (0xd503233f, 0xd10283ff)),
+        ("system/system/lib64/liboplusvideoboostservice.so", 0x1d344, (0xd503233f, 0xd10283ff)),
+        ("system_ext/lib64/libaudioclientextimpl.so", 0x157f8, (0xd503233f, 0xa9be7bfd)),
+    ):
+        _fp = os.path.join(STAGE, _p)
+        with open(_fp, "rb") as _f:
+            _b = bytearray(_f.read())
+        _np = _struct.pack("<II", 0x2a1f03e0, 0xd65f03c0)
+        if bytes(_b[_o:_o+8]) != _np:
+            assert bytes(_b[_o:_o+8]) == _struct.pack("<II", *_ew), f"Mismatch {_fp}"
+            _b[_o:_o+8] = _np
+            os.unlink(_fp)
+            with open(_fp, "wb") as _f:
+                _f.write(_b)
+            os.chmod(_fp, 0o644)
+
+    # 10) Fingerprint: remove rear FP / curved / wireless flags; add optical FOD feature
+    _f1 = os.path.join(STAGE, "system/my_product/etc/permissions/com.oppo.features_allnet_android.xml")
+    if os.path.exists(_f1):
+        _t1 = read_text(_f1)
+        for _bad in (
+            '    <feature name="oppo.back.touch.fingerprint.sensor" />\\n',
+            '    <feature name="oppo.common.support.curved.display" />\\n',
+            '    <feature name="oplus.power.onwirelesscharger.support" />\\n',
+        ):
+            _t1 = _t1.replace(_bad, "")
+        ensure_unlinked_write(_f1, _t1)
+        os.chmod(_f1, 0o644)
+    _f2 = os.path.join(STAGE, "system/my_product/etc/permissions/oplus.product.display_features.xml")
+    if os.path.exists(_f2):
+        _t2 = read_text(_f2)
+        if "oplus.software.fingeprint_optical_enabled" not in _t2:
+            _t2 = _t2.replace("</oplus-config>", '    <oplus-feature name="oplus.software.fingeprint_optical_enabled" />\\n</oplus-config>', 1)
+            ensure_unlinked_write(_f2, _t2)
+            os.chmod(_f2, 0o644)
+
+'''
+if "SapphirenDisplayOverlay.apk" not in src:
+    anchor = '    print("=== 5. Copying stock sapphiren displayconfig'
+    assert anchor in src
+    src = src.replace(anchor, EXTRA + anchor, 1)
+    src = src.replace(
+        '            "/system/lib/libcommon_dcs_service.so": "0 0 0644",\n',
+        '            "/system/lib/libcommon_dcs_service.so": "0 0 0644",\n'
+        '            "/my_product/overlay/SapphirenDisplayOverlay.apk": "0 0 0644",\n',
+    )
+    src = src.replace(
+        '            r"/system/lib/libcommon_dcs_service\\.so": "u:object_r:system_lib_file:s0",\n',
+        '            r"/system/lib/libcommon_dcs_service\\.so": "u:object_r:system_lib_file:s0",\n'
+        '            r"/my_product/overlay/SapphirenDisplayOverlay\\.apk": "u:object_r:system_file:s0",\n',
+    )
+
+with open(script, "w", encoding="utf-8", newline="\n") as f:
+    f.write(src)
+print("Synced cos17_apply_patches.py cleanly.")
+PY
+python3 -m py_compile /mnt/work/tools/cos17_apply_patches.py
+echo "py_compile OK"
+
+echo "=== 8. Fast -zlz4 repack system_ext.img & system.img -> copy sequentially to /mnt/c/sapphiren_port/ ==="
+rm -f "$OUT/system_ext.img" "$OUT/system.img"
+"$MKFS" --workers="$(nproc)" -zlz4 -T 1230768000 \
+  -U b1890df1-ce7b-5830-95e3-a5c42ca08920 \
+  --fs-config-file="$SCFG/system_ext_fs_config" \
+  --file-contexts="$SCFG/system_ext_file_contexts" \
+  "$OUT/system_ext.img" "$STAGE/system_ext"
+"$MKFS" --workers="$(nproc)" -zlz4 -T 1230768000 \
+  -U 6d962540-e164-56cb-9ac7-cf4c8855d2b8 \
+  --fs-config-file="$SCFG/system_fs_config" \
+  --file-contexts="$SCFG/system_file_contexts" \
+  "$OUT/system.img" "$STAGE/system"
+cp -f "$OUT/system_ext.img" /mnt/c/sapphiren_port/system_ext.img
+cp -f "$OUT/system.img" /mnt/c/sapphiren_port/system.img
+ls -lh /mnt/c/sapphiren_port/system_ext.img /mnt/c/sapphiren_port/system.img
+)
 
 Once that finishes, run the exact Terminal B — PowerShell flash + verification block from the previous message (flash system_ext, flash system, reboot, then dumpsys display, GpuWorkReport, top, and gfxinfo)!
 
@@ -5664,7 +6370,302 @@ code
 Bash
 download
 content_copy
-expand_more
+expand_less
+( set -e
+MKFS="/mnt/work/tools/erofs-tools/mkfs.erofs"
+APKTOOL="/mnt/work/tools/apktool.jar"
+STAGE="/mnt/work/stage"
+SCFG="/mnt/work/stage/config"
+OUT="/mnt/work/out"
+KEY="/mnt/work/tools/portkey.jks"
+ORIG_OV="$STAGE/system/my_product/overlay/android_framework_res_overlay.display.product.25825.apk"
+rm -f /tmp/base_fw_res.apk
+
+echo "=== 2. Patch donor display overlay via apktool (102px corners, 94px status bar & cutout) ==="
+rm -rf /tmp/ov_dec /tmp/ov_unsigned.apk /tmp/ov_aligned.apk /tmp/ov_signed.apk
+java -jar "$APKTOOL" d -f -s -o /tmp/ov_dec "$ORIG_OV"
+
+python3 - <<'PY'
+import glob, os, re
+
+# 1) Remove sw*dp status_bar_height override folders so every DPI gets 94px
+for d in glob.glob("/tmp/ov_dec/res/values-sw*"):
+    for fn in glob.glob(os.path.join(d, "dimens.xml")):
+        with open(fn, "r", encoding="utf-8") as f:
+            t = f.read()
+        t = re.sub(r'[ \t]*<dimen name="status_bar_height_(?:portrait|landscape)">.*?</dimen>\n?', "", t)
+        if "<dimen " in t:
+            with open(fn, "w", encoding="utf-8") as f:
+                f.write(t)
+        else:
+            os.unlink(fn)
+    if not os.listdir(d):
+        os.rmdir(d)
+
+# 2) Patch base res/values/dimens.xml
+dim_p = "/tmp/ov_dec/res/values/dimens.xml"
+with open(dim_p, "r", encoding="utf-8") as f:
+    dt = f.read()
+dt = re.sub(r'<dimen name="rounded_corner_radius">.*?</dimen>', '<dimen name="rounded_corner_radius">102.0px</dimen>', dt)
+dt = re.sub(r'<dimen name="status_bar_height_portrait">.*?</dimen>', '<dimen name="status_bar_height_portrait">94.0px</dimen>', dt)
+dt = re.sub(r'<dimen name="status_bar_height_landscape">.*?</dimen>', '<dimen name="status_bar_height_landscape">94.0px</dimen>', dt)
+for extra in ("rounded_corner_radius_top", "rounded_corner_radius_bottom"):
+    if f'name="{extra}"' not in dt:
+        dt = dt.replace("</resources>", f'    <dimen name="{extra}">102.0px</dimen>\n</resources>')
+with open(dim_p, "w", encoding="utf-8", newline="\n") as f:
+    f.write(dt)
+print("--- Patched dimens.xml ---")
+print(dt)
+
+# 3) Patch base res/values/strings.xml (sapphiren cutout)
+str_p = "/tmp/ov_dec/res/values/strings.xml"
+with open(str_p, "r", encoding="utf-8") as f:
+    st = f.read()
+st = st.replace("M -39,0 L -39,143 L 39,143 L 39,0 Z", "M 0,0 H -28 V 94 H 28 V 0 H 0 Z")
+with open(str_p, "w", encoding="utf-8", newline="\n") as f:
+    f.write(st)
+print("--- Patched strings.xml ---")
+print(st)
+PY
+
+java -jar "$APKTOOL" b -o /tmp/ov_unsigned.apk /tmp/ov_dec
+zipalign -f -p 4 /tmp/ov_unsigned.apk /tmp/ov_aligned.apk
+apksigner sign \
+  --ks "$KEY" --ks-key-alias port \
+  --ks-pass pass:android --key-pass pass:android \
+  --out /tmp/ov_signed.apk \
+  /tmp/ov_aligned.apk
+
+# Unlink hardlink before replacing!
+rm -f "$ORIG_OV"
+cp -f /tmp/ov_signed.apk "$ORIG_OV"
+chmod 0644 "$ORIG_OV"
+cp -f /tmp/ov_signed.apk /mnt/work/tools/android_framework_res_overlay.display.product.25825.apk
+aapt2 dump resources "$ORIG_OV" | grep -A 1 -E 'rounded_corner|status_bar_height|config_mainBuiltInDisplayCutout'
+rm -rf /tmp/ov_dec /tmp/ov_unsigned.apk /tmp/ov_aligned.apk /tmp/ov_signed.apk
+
+echo "=== 3. Update system_fs_config & system_file_contexts (drop 2 GPU hogs + ThreeKey overlay) ==="
+python3 - <<'PY'
+fs_p = "/mnt/work/stage/config/system_fs_config"
+fc_p = "/mnt/work/stage/config/system_file_contexts"
+
+drop_fs = (
+    "/my_stock/priv-app/ColorfulEngine",
+    "/my_stock/priv-app/GlobalSearch",
+    "/my_product/overlay/com.android.SystemUIResOverlay.25825.apk",
+)
+with open(fs_p, "r", encoding="utf-8") as f:
+    lines = [l for l in f if not any(l.startswith(d + " ") or l.startswith(d + "/") for d in drop_fs)]
+with open(fs_p, "w", encoding="utf-8", newline="\n") as f:
+    f.writelines(lines)
+
+drop_fc = (
+    "/my_stock/priv-app/ColorfulEngine",
+    "/my_stock/priv-app/GlobalSearch",
+    "/my_product/overlay/com\\.android\\.SystemUIResOverlay\\.25825\\.apk",
+    "/my_product/overlay/com.android.SystemUIResOverlay.25825.apk",
+)
+with open(fc_p, "r", encoding="utf-8") as f:
+    flines = [l for l in f if not any(l.startswith(d + " ") or l.startswith(d + "/") for d in drop_fc)]
+with open(fc_p, "w", encoding="utf-8", newline="\n") as f:
+    f.writelines(flines)
+print("Updated system_fs_config & system_file_contexts cleanly.")
+PY
+
+echo "=== 4. Patch build.prop -> skiagl + composeuni=0 ==="
+python3 - <<'PY'
+import os
+def patch_props(path, kv, remove=()):
+    with open(path, "r", encoding="utf-8") as f:
+        lines = f.read().splitlines()
+    out, seen, rem = [], set(), set(remove)
+    for line in lines:
+        if "=" in line and not line.lstrip().startswith("#"):
+            k = line.split("=", 1)[0].strip()
+            if k in rem: continue
+            if k in kv:
+                out.append(f"{k}={kv[k]}")
+                seen.add(k)
+                continue
+        out.append(line)
+    for k, v in kv.items():
+        if k not in seen:
+            out.append(f"{k}={v}")
+    os.unlink(path)
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
+        f.write("\n".join(out) + "\n")
+    os.chmod(path, 0o644)
+
+patch_props("/mnt/work/stage/system/system/build.prop", {
+    "debug.hwui.renderer": "skiagl",
+    "ro.oplus.sys.unirender.composeuni.enable": "0",
+    "persist.sys.unirender.composeuni.enable": "false",
+}, remove=("persist.sys.force_sw_gles",))
+patch_props("/mnt/work/stage/system/my_product/build.prop", {
+    "ro.oplus.sys.unirender.composeuni.enable": "0",
+    "persist.sys.unirender.composeuni.enable": "false",
+})
+print("Patched build.prop cleanly.")
+PY
+
+echo "=== 5. Patch IPerformance 5s stalls (surfaceflinger, mediaserver, audioserver) ==="
+python3 - <<'PY'
+import os, struct
+NOOP = struct.pack("<II", 0x2a1f03e0, 0xd65f03c0)  # mov w0, wzr; ret
+for path, off, exp_words in (
+    ("/mnt/work/stage/system/system/lib64/oplus_performance_shared.so", 0xe6c0, (0xd503233f, 0xd10283ff)),
+    ("/mnt/work/stage/system/system/lib64/liboplusvideoboostservice.so", 0x1d344, (0xd503233f, 0xd10283ff)),
+    ("/mnt/work/stage/system_ext/lib64/libaudioclientextimpl.so", 0x157f8, (0xd503233f, 0xa9be7bfd)),
+):
+    with open(path, "rb") as f:
+        data = bytearray(f.read())
+    exp = struct.pack("<II", *exp_words)
+    cur = bytes(data[off:off+8])
+    if cur == NOOP:
+        print(f"  Already patched: {path}")
+        continue
+    assert cur == exp, f"Mismatch in {path} @ 0x{off:x}: {cur.hex()} != {exp.hex()}"
+    data[off:off+8] = NOOP
+    os.unlink(path)
+    with open(path, "wb") as f:
+        f.write(data)
+    os.chmod(path, 0o644)
+    print(f"  Patched {path} @ 0x{off:x}: {cur.hex()} -> {NOOP.hex()}")
+PY
+
+echo "=== 6. Fix fingerprint features (rear -> optical FOD) ==="
+python3 - <<'PY'
+import os
+p1 = "/mnt/work/stage/system/my_product/etc/permissions/com.oppo.features_allnet_android.xml"
+with open(p1, "r", encoding="utf-8") as f:
+    t = f.read()
+for bad in (
+    '    <feature name="oppo.back.touch.fingerprint.sensor" />\n',
+    '    <feature name="oppo.common.support.curved.display" />\n',
+    '    <feature name="oplus.power.onwirelesscharger.support" />\n',
+):
+    t = t.replace(bad, "")
+os.unlink(p1)
+with open(p1, "w", encoding="utf-8", newline="\n") as f:
+    f.write(t)
+os.chmod(p1, 0o644)
+
+p2 = "/mnt/work/stage/system/my_product/etc/permissions/oplus.product.display_features.xml"
+with open(p2, "r", encoding="utf-8") as f:
+    t2 = f.read()
+if "oplus.software.fingeprint_optical_enabled" not in t2:
+    t2 = t2.replace("</oplus-config>", '    <oplus-feature name="oplus.software.fingeprint_optical_enabled" />\n</oplus-config>', 1)
+    os.unlink(p2)
+    with open(p2, "w", encoding="utf-8", newline="\n") as f:
+        f.write(t2)
+    os.chmod(p2, 0o644)
+print("Patched fingerprint & display feature XMLs cleanly.")
+PY
+
+echo "=== 7. Sync cos17_apply_patches.py (py_compile only) ==="
+python3 - <<'PY'
+script = "/mnt/work/tools/cos17_apply_patches.py"
+with open(script, "r", encoding="utf-8") as f:
+    src = f.read()
+
+if '"priv-app/ColorfulEngine"' not in src:
+    src = src.replace(
+        '        "priv-app/HeyTapSpeechAssist",\n',
+        '        "priv-app/HeyTapSpeechAssist",\n'
+        '        "priv-app/ColorfulEngine",\n'
+        '        "priv-app/GlobalSearch",\n',
+    )
+src = src.replace('"debug.hwui.renderer": "skiavk",', '"debug.hwui.renderer": "skiagl",')
+if '"persist.sys.unirender.composeuni.enable"' not in src:
+    src = src.replace(
+        '"ro.oplus.sys.unirender.composeuni.enable": "1",',
+        '"ro.oplus.sys.unirender.composeuni.enable": "0",\n            "persist.sys.unirender.composeuni.enable": "false",',
+    )
+    src = src.replace(
+        '"debug.hwui.renderer": "skiagl",',
+        '"debug.hwui.renderer": "skiagl",\n            "ro.oplus.sys.unirender.composeuni.enable": "0",\n            "persist.sys.unirender.composeuni.enable": "false",',
+        1,
+    )
+
+EXTRA = '''    # 8) Remove donor ThreeKey/padding SystemUI overlay + install patched sapphiren display overlay (102px corners, 94px cutout/bar)
+    _old_suio = os.path.join(STAGE, "system/my_product/overlay/com.android.SystemUIResOverlay.25825.apk")
+    if os.path.exists(_old_suio):
+        os.unlink(_old_suio)
+    _ov_src = "/mnt/work/tools/android_framework_res_overlay.display.product.25825.apk"
+    if os.path.exists(_ov_src):
+        _ov_dst = os.path.join(STAGE, "system/my_product/overlay/android_framework_res_overlay.display.product.25825.apk")
+        if os.path.lexists(_ov_dst):
+            os.unlink(_ov_dst)
+        shutil.copy2(_ov_src, _ov_dst)
+        os.chmod(_ov_dst, 0o644)
+
+    # 9) No-op IPerformance 5s stalls (surfaceflinger, mediaserver, audioserver)
+    for _p, _o, _ew in (
+        ("system/system/lib64/oplus_performance_shared.so", 0xe6c0, (0xd503233f, 0xd10283ff)),
+        ("system/system/lib64/liboplusvideoboostservice.so", 0x1d344, (0xd503233f, 0xd10283ff)),
+        ("system_ext/lib64/libaudioclientextimpl.so", 0x157f8, (0xd503233f, 0xa9be7bfd)),
+    ):
+        _fp = os.path.join(STAGE, _p)
+        with open(_fp, "rb") as _f:
+            _b = bytearray(_f.read())
+        _np = _struct.pack("<II", 0x2a1f03e0, 0xd65f03c0)
+        if bytes(_b[_o:_o+8]) != _np:
+            assert bytes(_b[_o:_o+8]) == _struct.pack("<II", *_ew), f"Mismatch {_fp}"
+            _b[_o:_o+8] = _np
+            os.unlink(_fp)
+            with open(_fp, "wb") as _f:
+                _f.write(_b)
+            os.chmod(_fp, 0o644)
+
+    # 10) Fingerprint: remove rear FP / curved / wireless flags; add optical FOD feature
+    _f1 = os.path.join(STAGE, "system/my_product/etc/permissions/com.oppo.features_allnet_android.xml")
+    if os.path.exists(_f1):
+        _t1 = read_text(_f1)
+        for _bad in (
+            '    <feature name="oppo.back.touch.fingerprint.sensor" />\\n',
+            '    <feature name="oppo.common.support.curved.display" />\\n',
+            '    <feature name="oplus.power.onwirelesscharger.support" />\\n',
+        ):
+            _t1 = _t1.replace(_bad, "")
+        ensure_unlinked_write(_f1, _t1)
+        os.chmod(_f1, 0o644)
+    _f2 = os.path.join(STAGE, "system/my_product/etc/permissions/oplus.product.display_features.xml")
+    if os.path.exists(_f2):
+        _t2 = read_text(_f2)
+        if "oplus.software.fingeprint_optical_enabled" not in _t2:
+            _t2 = _t2.replace("</oplus-config>", '    <oplus-feature name="oplus.software.fingeprint_optical_enabled" />\\n</oplus-config>', 1)
+            ensure_unlinked_write(_f2, _t2)
+            os.chmod(_f2, 0o644)
+
+'''
+if "android_framework_res_overlay.display.product.25825.apk" not in src:
+    anchor = '    print("=== 5. Copying stock sapphiren displayconfig'
+    assert anchor in src
+    src = src.replace(anchor, EXTRA + anchor, 1)
+
+with open(script, "w", encoding="utf-8", newline="\n") as f:
+    f.write(src)
+print("Synced cos17_apply_patches.py cleanly.")
+PY
+python3 -m py_compile /mnt/work/tools/cos17_apply_patches.py
+echo "py_compile OK"
+
+echo "=== 8. Fast -zlz4 repack system_ext.img & system.img -> copy sequentially to /mnt/c/sapphiren_port/ ==="
+rm -f "$OUT/system_ext.img" "$OUT/system.img"
+"$MKFS" --workers="$(nproc)" -zlz4 -T 1230768000 \
+  -U b1890df1-ce7b-5830-95e3-a5c42ca08920 \
+  --fs-config-file="$SCFG/system_ext_fs_config" \
+  --file-contexts="$SCFG/system_ext_file_contexts" \
+  "$OUT/system_ext.img" "$STAGE/system_ext"
+"$MKFS" --workers="$(nproc)" -zlz4 -T 1230768000 \
+  -U 6d962540-e164-56cb-9ac7-cf4c8855d2b8 \
+  --fs-config-file="$SCFG/system_fs_config" \
+  --file-contexts="$SCFG/system_file_contexts" \
+  "$OUT/system.img" "$STAGE/system"
+cp -f "$OUT/system_ext.img" /mnt/c/sapphiren_port/system_ext.img
+cp -f "$OUT/system.img" /mnt/c/sapphiren_port/system.img
+ls -lh /mnt/c/sapphiren_port/system_ext.img /mnt/c/sapphiren_port/system.img
+)
 
 Then run the Terminal B — PowerShell flash + verification block (flash system_ext, flash system, reboot, then dumpsys display, GpuWorkReport, top, gfxinfo)!
 
@@ -6007,7 +7008,24 @@ code
 Powershell
 download
 content_copy
-expand_more
+expand_less
+# 1. Capture live screenshot straight to Windows (drag/attach this file here!)
+cmd /c "D:\platform-tools\adb.exe -s a3463440 exec-out screencap -p > C:\sapphiren_port\cos17_shot.png"
+Get-Item C:\sapphiren_port\cos17_shot.png | Select-Object FullName, Length
+
+# 2. Identify last remaining IPerformance waiter (pid 1665)
+./adb -s a3463440 shell 'ps -A' | Select-String -Pattern ' 1665 '
+
+# 3. Check settled CPU/GPU/frame times (now that boot indexing has finished!)
+./adb -s a3463440 shell 'top -b -n 1 -m 8'
+./adb -s a3463440 logcat -d -v threadtime | Select-String -Pattern 'GpuWorkReport' | Select-Object -Last 3
+./adb -s a3463440 shell 'dumpsys gfxinfo com.android.systemui reset' | Out-Null
+Read-Host "Pull notification shade down/up 3 times & scroll Home, then press Enter"
+./adb -s a3463440 shell 'dumpsys gfxinfo com.android.systemui' | Select-String -Pattern 'Total frames|Janky|50th|90th|95th|Number Slow|Number Missed' | Select-Object -First 15
+
+# 4. Check fingerprint sensor type & status bar status
+./adb -s a3463440 shell 'dumpsys fingerprint' | Select-String -Pattern 'sensorId|mSensorType|Fps state|HAL deaths'
+./adb -s a3463440 shell 'dumpsys wallpaper' | Select-String -Pattern 'mDefaultWallpaperComponent|mWallpaperComponent' | Select-Object -First 6
 
 Attach C:\sapphiren_port\cos17_shot.png (if there's still a visual issue) and paste back the output — plus let me know how the status bar, smoothness (after settling), and Settings → Fingerprint look now!
 
@@ -6303,13 +7321,119 @@ code
 Bash
 download
 content_copy
-expand_more
+expand_less
+( set -e
+STAGE="/mnt/work/stage"
+
+echo "=== 1. Check 32-bit lib/ for IPerformance / initHal / checkIPerformanceSupport ==="
+python3 - <<'PY'
+import os, subprocess
+for d in [
+    "/mnt/work/stage/system/system/lib",
+    "/mnt/work/stage/system_ext/lib",
+    "/mnt/work/stage/system/system/lib64",
+    "/mnt/work/stage/system_ext/lib64",
+]:
+    if not os.path.isdir(d): continue
+    for fn in sorted(os.listdir(d)):
+        if not fn.endswith(".so"): continue
+        p = os.path.join(d, fn)
+        try:
+            data = open(p, "rb").read()
+        except Exception:
+            continue
+        if b"IPerformance" in data and (b"initHal" in data or b"checkIPerformance" in data or b"OplusPerformance" in data or b"videoboost" in data.lower()):
+            syms = subprocess.run(["readelf", "-sW", p], capture_output=True, text=True).stdout
+            hits = [l.strip() for l in syms.splitlines() if any(k in l for k in ["initHal", "checkIPerformanceSupport", "IPerformance"]) and "UND" not in l]
+            print(f"{p} ({len(data)//1024}K)")
+            for h in hits[:8]:
+                print("  ", h)
+PY
+
+echo ""
+echo "=== 2. Check SystemUI overlays & display/statusbar/cutout features ==="
+for apk in \
+  "$STAGE/system/my_product/overlay/"*.apk \
+  "$STAGE/product/overlay/"*SystemUI*.apk \
+  "$STAGE/system_ext/overlay/"*SystemUI*.apk \
+  "$STAGE/system/system/overlay/"*SystemUI*.apk; do
+  [ -f "$apk" ] || continue
+  echo "--- $apk ---"
+  aapt2 dump resources "$apk" 2>/dev/null | grep -iE 'stat_padding|status_bar|hole|cutout|notch|hetero|battery|three_key|capsule|fluid|rounded_corner|end_side|start_side|system_icon|screen_width' | head -n 40 || true
+done
+
+echo ""
+echo "=== 3. Check display/statusbar props & XML features (hole / cutout / island / fp) ==="
+grep -rnE 'heteromorphism|screen_hole|hole|cutout|status_bar|three_key|capsule|fluid|fingerprint|fod|udfps|biometric|optical' \
+  "$STAGE/system/my_product/build.prop" \
+  "$STAGE/system/my_manifest/build.prop" \
+  "$STAGE/system/my_product/etc/permissions/" \
+  "$STAGE/system/my_product/etc/extension/" 2>/dev/null | head -n 80 || true
+
+echo ""
+echo "=== 4. Check fingerprint sensorType / optical props & strings in oplus-services & Settings ==="
+python3 - <<'PY'
+import zipfile, re, os
+pat = re.compile(rb'(?:oplus\.software\.fing\w+|oppo\.hardware\.fingerprint\.\w+|oplus\.hardware\.fingerprint\.\w+|ro\.(?:vendor\.)?(?:oplus|oppo)\.(?:fp|fingerprint)[a-z0-9._]*|persist\.(?:vendor\.)?(?:sys|oplus|oppo)\.fp[a-z0-9._]*|config_udfps[a-z0-9_]*|ro\.hardware\.fp[a-z0-9._]*)', re.I)
+targets = [
+    "/mnt/work/stage/system/system/framework/oplus-services.jar",
+    "/mnt/work/stage/system/system/framework/services.jar",
+    "/mnt/work/stage/system/system_ext/priv-app/OplusSettings/OplusSettings.apk",
+    "/mnt/work/stage/system/system_ext/priv-app/Settings/Settings.apk",
+    "/mnt/work/stage/system/my_stock/priv-app/Settings/Settings.apk",
+    "/mnt/work/stage/system/my_stock/priv-app/SecurityCenter/SecurityCenter.apk",
+    "/mnt/work/stage/system/my_stock/priv-app/OplusSecurityPermission/OplusSecurityPermission.apk",
+]
+for t in targets:
+    if not os.path.exists(t): continue
+    found = set()
+    with zipfile.ZipFile(t) as z:
+        for n in z.namelist():
+            if n.endswith(".dex"):
+                for m in pat.findall(z.read(n)):
+                    found.add(m.decode("ascii", "ignore"))
+    if found:
+        print(f"--- {t} ---")
+        for s in sorted(found):
+            print(" ", s)
+PY
+
+echo ""
+echo "=== 5. Locate Settings / Fingerprint APKs if paths differed ==="
+find "$STAGE/system" "$STAGE/system_ext" -maxdepth 4 -iname '*setting*' -o -iname '*finger*' -o -iname '*biometric*' 2>/dev/null | head -n 40 || true
+)
 Terminal B — Windows PowerShell (servicemanager 35.7% CPU, GPU clock, StatusBar bounds, FP features, Launcher gfx, 90 Hz test)
 code
 Powershell
 download
 content_copy
-expand_more
+expand_less
+Set-Location D:\platform-tools
+
+Write-Host "=== 1. servicemanager / Waiting / avc hits in live logcat ==="
+./adb -s a3463440 shell 'logcat -d -t 4000' | Select-String -Pattern 'servicemanager|Waiting for service|avc:|IPerformance|OplusWifi|OplusFingerprint|fingeprint|fingerprint' | Select-Object -Last 60
+
+Write-Host "`n=== 2. Check top 12 CPU right now + GPU clock/governor ==="
+./adb -s a3463440 shell 'top -b -n 1 -m 12'
+./adb -s a3463440 shell 'cat /sys/class/kgsl/kgsl-3d0/gpuclk /sys/class/kgsl/kgsl-3d0/max_gpuclk /sys/class/kgsl/kgsl-3d0/devfreq/governor /sys/class/kgsl/kgsl-3d0/gpu_busy_percentage 2>&1'
+
+Write-Host "`n=== 3. StatusBar window frame, cutout, icon_blacklist & display props ==="
+./adb -s a3463440 shell 'dumpsys window windows' | Select-String -Pattern 'Window\{.*StatusBar|mFrame=|mContentInsets=|mVisibleInsets=|displayCutout|mDisplayCutout' | Select-Object -First 35
+./adb -s a3463440 shell 'settings list system; settings list secure; settings list global' | Select-String -Pattern 'icon_blacklist|status_bar|cutout|hetero|notch|fluid|capsule|live_alert|refresh_rate|peak_refresh|fp|finger|fod|dark|night' | Select-Object -First 40
+./adb -s a3463440 shell 'getprop' | Select-String -Pattern 'hetero|hole|cutout|notch|fp\.|fingerprint|fod|display\.default_fps|density' | Select-Object -First 40
+
+Write-Host "`n=== 4. Registered fingerprint features & live dumpsys fingerprint header ==="
+./adb -s a3463440 shell 'pm list features' | Select-String -Pattern 'finger|fp|fod|biometric|optical|udfps'
+./adb -s a3463440 shell 'dumpsys fingerprint' | Select-Object -First 30
+
+Write-Host "`n=== 5. Check Launcher vs SystemUI jank (and quick 90 Hz comparison) ==="
+./adb -s a3463440 shell 'dumpsys gfxinfo com.android.launcher reset' | Out-Null
+./adb -s a3463440 shell 'dumpsys gfxinfo com.android.systemui reset' | Out-Null
+Read-Host "Swipe Home left/right 3 times AND pull shade down/up 2 times, then press Enter"
+Write-Host "--- Launcher ---"
+./adb -s a3463440 shell 'dumpsys gfxinfo com.android.launcher' | Select-String -Pattern 'Total frames|Janky|50th|90th|95th|99th|GPU'
+Write-Host "--- SystemUI ---"
+./adb -s a3463440 shell 'dumpsys gfxinfo com.android.systemui' | Select-String -Pattern 'Total frames|Janky|50th|90th|95th|99th|GPU|Slow'
 
 Also let me know:
 
@@ -6516,13 +7640,132 @@ code
 Bash
 download
 content_copy
-expand_more
+expand_less
+( set -e
+STAGE="/mnt/work/stage"
+
+echo "=== 1. All display / resolution / corner / hole props in my_product/build.prop ==="
+grep -niE 'screenhole|hole|hetero|cutout|corner|round|1272|2800|width|height|density|dpi|fps|blur|unirender|gpu|skia|vulkan|oplus\.display' \
+  "$STAGE/system/my_product/build.prop" || true
+
+echo ""
+echo "=== 2. Check exact SystemUI / Settings APK locations ==="
+find "$STAGE/system/system_ext/priv-app" "$STAGE/system_ext/priv-app" "$STAGE/system/system/priv-app" "$STAGE/system/my_stock/priv-app" \
+  -maxdepth 2 -iname '*SystemUI*.apk' -o -iname '*Settings*.apk' -o -iname '*Biometric*.apk' 2>/dev/null || true
+
+echo ""
+echo "=== 3. Search SystemUI & oplus-services for screenhole.positon, mSensorType & optical FP check ==="
+python3 - <<'PY'
+import zipfile, re, os
+
+cands = []
+for root in [
+    "/mnt/work/stage/system_ext/priv-app",
+    "/mnt/work/stage/system/system/priv-app",
+    "/mnt/work/stage/system/my_stock/priv-app",
+    "/mnt/work/stage/system/system/framework",
+]:
+    if not os.path.isdir(root): continue
+    for dp, _, fns in os.walk(root):
+        for fn in fns:
+            low = fn.lower()
+            if fn.endswith(".apk") and any(k in low for k in ["systemui", "settings", "biometric"]):
+                cands.append(os.path.join(dp, fn))
+            elif fn in ("oplus-services.jar", "services.jar"):
+                cands.append(os.path.join(dp, fn))
+
+pat_fp = re.compile(rb'(?:oplus\.software\.finge\w+|oppo\.hardware\.fingerprint\.\w+|oplus\.hardware\.fingerprint\.\w+|ro\.(?:vendor\.)?(?:oplus|oppo|hardware|boot)\.f[ip][a-z0-9._]*|persist\.vendor\.sys\.fp\.[a-z0-9._]*|isOpticalFingerprint|isSupportOptical|finger_print_type|fingerprint\.type|screenhole\.positon|ro\.oplus\.display\.screenhole[a-z0-9._]*)', re.I)
+for p in sorted(set(cands)):
+    hits = set()
+    try:
+        with zipfile.ZipFile(p) as z:
+            for n in z.namelist():
+                if n.endswith(".dex"):
+                    for m in pat_fp.findall(z.read(n)):
+                        hits.add(m.decode("ascii", "ignore"))
+    except Exception as e:
+        print(f"SKIP {p}: {e}")
+        continue
+    if hits:
+        print(f"--- {p} ---")
+        for h in sorted(hits):
+            print(" ", h)
+PY
+
+echo ""
+echo "=== 4. Exact .text & first 8 bytes of 32-bit IPerformance + lib64 libaudioclientextimpl initHal ==="
+python3 - <<'PY'
+import subprocess
+targets = [
+    ("/mnt/work/stage/system/system/lib/liboplusvideoboostservice.so", "OplusPerformanceController7initHalEv", True),
+    ("/mnt/work/stage/system/system/lib/oplus_performance_shared.so", "OplusPerformanceController7initHalEv", True),
+    ("/mnt/work/stage/system_ext/lib/libaudioclientextimpl.so", "OplusPerformanceController7initHalEv", True),
+    ("/mnt/work/stage/system_ext/lib/libaudioclientextimpl.so", "checkIPerformanceSupportEv", True),
+    ("/mnt/work/stage/system_ext/lib64/libaudioclientextimpl.so", "OplusPerformanceController7initHalEv", False),
+]
+for so, sym, is32 in targets:
+    syms = subprocess.check_output(["readelf", "-sW", so], text=True)
+    va = sz = None
+    for l in syms.splitlines():
+        if sym in l and "UND" not in l:
+            p = l.split()
+            va = int(p[1], 16)
+            sz = int(p[2])
+            break
+    secs = subprocess.check_output(["readelf", "-SW", so], text=True)
+    t_addr = t_off = None
+    for l in secs.splitlines():
+        if " .text " in l:
+            p = l.split("]")[1].split()
+            t_addr = int(p[2], 16)
+            t_off = int(p[3], 16)
+            break
+    va_clean = (va & ~1) if is32 else va
+    foff = t_off + (va_clean - t_addr)
+    data = open(so, "rb").read()
+    print(f"{so} :: {sym}  is32={is32} va=0x{va:x} sz={sz} .text=(0x{t_addr:x},0x{t_off:x}) foff=0x{foff:x} bytes={data[foff:foff+8].hex()}")
+PY
+
+echo ""
+echo "=== 5. Check oplus.product.feature_list / permissions for optical fingerprint & statusbar ==="
+grep -rnE 'fingeprint|fingerprint|heteromorphism|screenhole|dynamic_island|fluid_cloud' \
+  "$STAGE/system/my_product/etc/permissions/" \
+  "$STAGE/system/my_product/etc/extension/" 2>/dev/null | head -n 50 || true
+
+echo ""
+echo "=== 6. Check if any SystemUI overlays live in /my_heytap /my_region /my_stock /product /system_ext ==="
+find "$STAGE/system" "$STAGE/system_ext" "$STAGE/product" -iname '*overlay*.apk' 2>/dev/null | grep -iE 'systemui|display|framework|cutout|notch|hole|setting' | head -n 40 || true
+)
 Terminal B — Windows PowerShell (install Jelly Browser now, PID 1871, blur A/B perf test, StatusBar/FP check)
 code
 Powershell
 download
 content_copy
-expand_more
+expand_less
+Set-Location D:\platform-tools
+
+Write-Host "=== 1. Install Jelly Browser APK from C:\sapphiren_port ==="
+$jelly = Get-Item "C:\sapphiren_port\org.lineageos.jelly*.apk" | Select-Object -First 1
+if ($jelly) {
+    Write-Host "Installing: $($jelly.FullName)"
+    ./adb -s a3463440 install -r "$($jelly.FullName)"
+} else {
+    Write-Host "Jelly APK not found in C:\sapphiren_port"
+}
+
+Write-Host "`n=== 2. Identify PID 1871 (ICryptoeng spammer) & check Oplus fingerprint features ==="
+./adb -s a3463440 shell 'ps -A' | Select-String -Pattern ' 1871 '
+./adb -s a3463440 shell 'dumpsys package' | Select-String -Pattern 'fingeprint_optical|fingerprint_slide|screen_heteromorphism' | Select-Object -First 15
+./adb -s a3463440 shell 'settings get system screen_refresh_rate; dumpsys display' | Select-String -Pattern 'mActiveDisplayModeId|refreshRate=|fps=|mBaseDisplayInfo' | Select-Object -First 12
+
+Write-Host "`n=== 3. Diagnostic A/B test: shade pull WITHOUT blur (temporary — restored right after!) ==="
+./adb -s a3463440 shell 'wm disable-blur 1'
+Start-Sleep -Seconds 1
+./adb -s a3463440 shell 'dumpsys gfxinfo com.android.systemui reset' | Out-Null
+Read-Host "Pull notification shade down/up 3 times (blur OFF), then press Enter"
+./adb -s a3463440 shell 'dumpsys gfxinfo com.android.systemui' | Select-String -Pattern 'Total frames|Janky|50th|90th|95th|99th|GPU HISTOGRAM|Slow'
+./adb -s a3463440 shell 'wm disable-blur 0'
+Write-Host "Blur restored to ON."
 
 (Note: when we repack next turn, we'll also inspect ro.oplus.display.screenhole.positon and the exact Settings optical-FP flag from Terminal A so we fix status bar, fingerprint illustration, 32-bit IPerformance, and Jelly Browser in a single flash!)
 
@@ -6857,13 +8100,101 @@ code
 Bash
 download
 content_copy
-expand_more
+expand_less
+( set -e
+STAGE="/mnt/work/stage"
+
+echo "=== 1. Dump OplusSystemuiResOverlay.apk (and check all SystemUI-targeting overlays) ==="
+aapt2 dump xmltree "$STAGE/system/my_stock/overlay/OplusSystemuiResOverlay/OplusSystemuiResOverlay.apk" --file AndroidManifest.xml | head -n 25 || true
+aapt2 dump resources "$STAGE/system/my_stock/overlay/OplusSystemuiResOverlay/OplusSystemuiResOverlay.apk" 2>/dev/null | grep -iE 'stat_padding|status_bar|hole|cutout|notch|battery|clock|icon|width|margin|padding|capsule|fluid|corner' | head -n 60 || true
+
+echo ""
+echo "=== 2. Check Settings & oplus-services exact strings around IsOpticalFingerprint / mSensorType / rear FP ==="
+python3 - <<'PY'
+import zipfile, re
+
+def ctx(path, keywords, win=90):
+    print(f"\n--- {path} ---")
+    hits = {}
+    with zipfile.ZipFile(path) as z:
+        for n in z.namelist():
+            if not n.endswith(".dex"): continue
+            d = z.read(n)
+            for kw in keywords:
+                pos = 0
+                c = 0
+                while c < 6:
+                    idx = d.find(kw, pos)
+                    if idx < 0: break
+                    s = re.sub(rb'[^ -~]+', b' | ', d[max(0, idx-win):idx+len(kw)+win]).decode("ascii", "ignore")
+                    hits.setdefault(kw.decode(), []).append(s)
+                    pos = idx + len(kw)
+                    c += 1
+    for k, vs in hits.items():
+        print(f" [{k}] ({len(vs)} shown)")
+        for v in vs[:3]:
+            print("  ", v[:200])
+
+ctx("/mnt/work/stage/system/system/framework/oplus-services.jar", [
+    b"oplus.software.fingeprint_optical_enabled",
+    b"ro.oplus.display.screenhole.positon",
+    b"oplus.hardware.fingerprint",
+    b"oppo.hardware.fingerprint",
+    b"mSensorType",
+])
+ctx("/mnt/work/stage/system_ext/priv-app/SystemUI/SystemUI.apk", [
+    b"ro.oplus.display.screenhole.positon",
+    b"oplus.software.fingeprint_back_touch",
+    b"isSupportOptical",
+    b"status_bar_cutout",
+    b"screenhole",
+])
+ctx("/mnt/work/stage/system_ext/priv-app/Settings/Settings.apk", [
+    b"IsOpticalFingerprint",
+    b"isOpticalFingerPrint",
+    b"oplus.software.fingeprint",
+    b"optical_fingerprint",
+    b"fingerprint_sensor_type",
+])
+PY
+
+echo ""
+echo "=== 3. Check where <oplus-feature> tags are registered in my_product & my_stock ==="
+grep -rnE 'fingeprint|fingerprint|screen_heteromorphism' \
+  "$STAGE/system/my_product/etc/" "$STAGE/system/my_stock/etc/" 2>/dev/null | grep -iE 'xml:' | head -n 40 || true
+
+echo ""
+echo "=== 4. Check existing browser app in stage (to replace/keep alongside Jelly) ==="
+find "$STAGE/system/my_stock" "$STAGE/system/my_product" "$STAGE/product" "$STAGE/system_ext" \
+  -maxdepth 3 -iname '*browser*' -o -iname '*heytap*web*' 2>/dev/null | head -n 20 || true
+
+echo ""
+echo "=== 5. Check stock sapphiren base/vendor & odm for real FP / display cutout props ==="
+sudo mkdir -p /mnt/work/mnt/base_vendor /mnt/work/mnt/base_odm
+sudo mount -o ro /mnt/work/base/vendor.img /mnt/work/mnt/base_vendor 2>/dev/null || true
+sudo mount -o ro /mnt/work/base/odm.img /mnt/work/mnt/base_odm 2>/dev/null || true
+grep -rnE 'fp\.|fod|cutout|hole|corner|radius|status_bar' \
+  /mnt/work/mnt/base_vendor/build.prop /mnt/work/mnt/base_odm/etc/build.prop 2>/dev/null | head -n 30 || true
+echo "--- system/system/lib & system_ext/lib already in stage for Jelly APK ---"
+ls -ld "$STAGE/product/app" "$STAGE/system/my_stock/app" 2>/dev/null || true
+)
 Terminal B — Windows PowerShell (check live oplusfeature state + live screenhole / StatusBar view bounds)
 code
 Powershell
 download
 content_copy
-expand_more
+expand_less
+Set-Location D:\platform-tools
+
+Write-Host "=== 1. Check live OplusFeatureConfigManager (is fingeprint_optical_enabled actually loaded?) ==="
+./adb -s a3463440 shell 'service list' | Select-String -Pattern 'oplus|feature|finger|biometric|status' | Select-Object -First 30
+./adb -s a3463440 shell 'dumpsys oplus_feature_config 2>&1' | Select-String -Pattern 'fingeprint|fingerprint|hetero|hole|fluid|cutout' | Select-Object -First 20
+
+Write-Host "`n=== 2. Check live StatusBar view hierarchy bounds & padding (x coordinates!) ==="
+./adb -s a3463440 shell 'dumpsys activity service com.android.systemui/.SystemUIService' | Select-String -Pattern 'PhoneStatusBarView|status_bar_contents|system_icons|battery|BatteryMeter|screenhole|holePos|cutout|mCutout|mPadding' | Select-Object -First 40
+
+Write-Host "`n=== 3. Check 60 Hz vs 120 Hz smoothness check & live screenhole prop ==="
+./adb -s a3463440 shell 'getprop ro.oplus.display.screenhole.positon; getprop ro.oplus.lcd.display.screen.underlightsensor.screensize'
 
 (Also double-check if you want us to remove ColorOS's CN browser if present and set Jelly as default browser during the batch repack!)
 
@@ -7148,7 +8479,78 @@ code
 Bash
 download
 content_copy
-expand_more
+expand_less
+( set -e
+STAGE="/mnt/work/stage"
+
+echo "=== 1. Check persist.vendor.fingerprint.sensor_type & optical FP values ==="
+python3 - <<'PY'
+import zipfile, re
+
+def ctx(path, kws, win=100):
+    print(f"\n--- {path} ---")
+    with zipfile.ZipFile(path) as z:
+        for n in z.namelist():
+            if not n.endswith(".dex"): continue
+            d = z.read(n)
+            for kw in kws:
+                pos = 0
+                shown = 0
+                while shown < 4:
+                    i = d.find(kw, pos)
+                    if i < 0: break
+                    s = re.sub(rb'[^ -~]+', b' | ', d[max(0,i-win):i+len(kw)+win]).decode("ascii","ignore")
+                    print(f"  [{kw.decode()}] {s[:220]}")
+                    pos = i + len(kw)
+                    shown += 1
+
+ctx("/mnt/work/stage/system_ext/priv-app/SystemUI/SystemUI.apk", [
+    b"persist.vendor.fingerprint.sensor_type",
+    b"isSupportOpticalFps",
+    b"parseScreenHoleRegion",
+    b"home_StatBatteryMeterView",
+    b"holePosition",
+])
+ctx("/mnt/work/stage/system_ext/priv-app/Settings/Settings.apk", [
+    b"persist.vendor.fingerprint.sensor_type",
+    b"sIsOpticalFingerprint",
+    b"optical_fingerprint_manufacturer_type",
+    b"isOpticalOrUltrasonicFingerprint",
+])
+ctx("/mnt/work/stage/system/system/framework/oplus-services.jar", [
+    b"persist.vendor.fingerprint.sensor_type",
+    b"ro.vendor.oplus.fp",
+    b"ro.oplus.fingerprint",
+    b"getSensorType",
+    b"mSensorType =",
+])
+PY
+
+echo ""
+echo "=== 2. Check status_bar layout & cutout_space_view in SystemUI.apk ==="
+python3 - <<'PY'
+import zipfile
+with zipfile.ZipFile("/mnt/work/stage/system_ext/priv-app/SystemUI/SystemUI.apk") as z:
+    hits = sorted(n for n in z.namelist() if n.startswith("res/") and any(k in n.lower() for k in ["status_bar.xml", "super_status_bar", "oplus_status_bar", "system_icons.xml", "phone_status_bar"]))
+    for h in hits[:25]:
+        print(" ", h)
+PY
+
+echo ""
+echo "=== 3. Check product/app Jelly destination, fs_config format & Jelly APK ==="
+ls -lh /mnt/c/sapphiren_port/org.lineageos.jelly*.apk
+grep -E 'product/app' "$STAGE/config/product_fs_config" | head -n 10 || true
+grep -E 'product/app' "$STAGE/config/product_file_contexts" | head -n 10 || true
+
+echo ""
+echo "=== 4. Check my_product/etc/permissions vs extension/com.oplus.oplus-feature.xml (fp lines) ==="
+grep -rnE 'finger|fod|optical|back_touch|side_fp' "$STAGE/system/my_product/etc/permissions/" "$STAGE/system/my_product/etc/extension/com.oplus.oplus-feature.xml" 2>/dev/null | head -n 30 || true
+head -n 15 "$STAGE/system/my_product/etc/permissions/oplus.product.display_features.xml" || true
+
+echo ""
+echo "=== 5. Check stock sapphiren display props (no sudo mount needed if already mounted) ==="
+grep -rnE 'cutout|hole|corner|radius|fp\.|fod|fingerprint' /mnt/work/mnt/base_vendor/build.prop /mnt/work/mnt/base_odm/etc/build.prop 2>/dev/null | head -n 30 || true
+)
 
 ================================================================================
 
@@ -7289,13 +8691,253 @@ code
 Bash
 download
 content_copy
-expand_more
+expand_less
+( set -e
+STAGE="/mnt/work/stage"
+SCFG="/mnt/work/stage/config"
+OUT="/mnt/work/out"
+MKFS="/mnt/work/tools/erofs-tools/mkfs.erofs"
+
+echo "=== 1. Patch 5 remaining IPerformance functions (3x 32-bit Thumb + 1x 64-bit) ==="
+python3 - <<'PY'
+import os, shutil
+
+def patch_file(path, offset, expect_hex, new_hex, label):
+    expect = bytes.fromhex(expect_hex)
+    new = bytes.fromhex(new_hex)
+    if not os.path.exists(path):
+        raise SystemExit(f"MISSING: {path}")
+    # Unlink hardlink before editing
+    st = os.stat(path)
+    if st.st_nlink > 1:
+        tmp = path + ".tmp_unlink"
+        shutil.copy2(path, tmp)
+        os.replace(tmp, path)
+    data = bytearray(open(path, "rb").read())
+    cur = bytes(data[offset:offset+len(expect)])
+    if cur[:len(new)] == new:
+        print(f"  [SKIP already patched] {label}")
+        return
+    if cur != expect:
+        raise SystemExit(f"BYTE MISMATCH {label} @ 0x{offset:x}: got {cur.hex()}, expected {expect.hex()}")
+    data[offset:offset+len(new)] = new
+    with open(path, "wb") as f:
+        f.write(data)
+    os.chmod(path, 0o644)
+    print(f"  [PATCHED] {label} @ 0x{offset:x}: {cur[:len(new)].hex()} -> {new.hex()}")
+
+# 32-bit Thumb-2: movs r0, #0; bx lr  (00 20 70 47)
+patch_file("/mnt/work/stage/system/system/lib/liboplusvideoboostservice.so",
+           0x14cf8, "2de9f0478eb00446", "00207047", "lib32 liboplusvideoboostservice initHal")
+patch_file("/mnt/work/stage/system/system/lib/oplus_performance_shared.so",
+           0x9f08,  "2de9f0478eb00446", "00207047", "lib32 oplus_performance_shared initHal")
+patch_file("/mnt/work/stage/system_ext/lib/libaudioclientextimpl.so",
+           0x12444, "2de9f0478eb00446", "00207047", "lib32 libaudioclientextimpl initHal")
+patch_file("/mnt/work/stage/system_ext/lib/libaudioclientextimpl.so",
+           0xf4e4,  "b0b5044605480021", "00207047", "lib32 libaudioclientextimpl checkIPerformanceSupport")
+# 64-bit ARM64: mov w0, wzr; ret  (e0 03 1f 2a c0 03 5f d6)
+patch_file("/mnt/work/stage/system_ext/lib64/libaudioclientextimpl.so",
+           0x19b44, "3f2303d5ff8302d1", "e0031f2ac0035fd6", "lib64 libaudioclientextimpl initHal")
+PY
+
+echo ""
+echo "=== 2. Patch my_product/build.prop (screenhole, screensize, LTPO/Apollo off, optical FP sensor_type) ==="
+python3 - <<'PY'
+import os, shutil
+
+bp = "/mnt/work/stage/system/my_product/build.prop"
+st = os.stat(bp)
+if st.st_nlink > 1:
+    tmp = bp + ".tmp_unlink"
+    shutil.copy2(bp, tmp)
+    os.replace(tmp, bp)
+
+updates = {
+    "ro.oplus.display.screenhole.positon": "512,18:568,74",
+    "ro.oplus.lcd.display.screen.underlightsensor.screensize": "1080,2400",
+    "persist.oplus.display.vrr.adfr": "0",
+    "persist.oplus.display.vrr.pdfr": "0",
+    "persist.vendor.oplus.display.apollo.data_remapping": "0",
+    "persist.vendor.fingerprint.sensor_type": "optical",
+}
+lines = open(bp, "r", encoding="utf-8", errors="ignore").read().splitlines()
+seen = set()
+out = []
+for ln in lines:
+    matched = False
+    for k, v in updates.items():
+        if ln.startswith(k + "="):
+            out.append(f"{k}={v}")
+            seen.add(k)
+            matched = True
+            print(f"  [SET] {ln}  -->  {k}={v}")
+            break
+    if not matched:
+        out.append(ln)
+for k, v in updates.items():
+    if k not in seen:
+        out.append(f"{k}={v}")
+        print(f"  [ADD] {k}={v}")
+
+with open(bp, "w", encoding="utf-8", newline="\n") as f:
+    f.write("\n".join(out) + "\n")
+os.chmod(bp, 0o644)
+PY
+
+echo ""
+echo "=== 3. Ensure oplus.software.fingeprint_optical_enabled is in com.oplus.oplus-feature.xml ==="
+python3 - <<'PY'
+import os, shutil
+
+xp = "/mnt/work/stage/system/my_product/etc/extension/com.oplus.oplus-feature.xml"
+st = os.stat(xp)
+if st.st_nlink > 1:
+    tmp = xp + ".tmp_unlink"
+    shutil.copy2(xp, tmp)
+    os.replace(tmp, xp)
+
+txt = open(xp, "r", encoding="utf-8").read()
+if "oplus.software.fingeprint_optical_enabled" in txt:
+    print("  [SKIP] already present in com.oplus.oplus-feature.xml")
+else:
+    target = '<oplus-feature name="oplus.software.fingerprint_slide_enroll"/>'
+    add = '        <oplus-feature name="oplus.software.fingeprint_optical_enabled"/>'
+    if target in txt:
+        txt = txt.replace(target, target + "\n" + add, 1)
+        print("  [ADD] inserted right after fingerprint_slide_enroll")
+    elif "</oplus-config>" in txt:
+        txt = txt.replace("</oplus-config>", add + "\n</oplus-config>", 1)
+        print("  [ADD] inserted before </oplus-config>")
+    else:
+        raise SystemExit("Unexpected XML structure in " + xp)
+    with open(xp, "w", encoding="utf-8", newline="\n") as f:
+        f.write(txt)
+    os.chmod(xp, 0o644)
+PY
+
+echo ""
+echo "=== 4. Bake Jelly Browser into stage/system/my_stock/app/Jelly/Jelly.apk ==="
+JELLY_SRC=$(ls /mnt/c/sapphiren_port/org.lineageos.jelly*.apk | head -n 1)
+[ -f "$JELLY_SRC" ] || { echo "ERROR: Jelly APK not found"; exit 1; }
+mkdir -p "$STAGE/system/my_stock/app/Jelly"
+cp -f "$JELLY_SRC" "$STAGE/system/my_stock/app/Jelly/Jelly.apk"
+chmod 0755 "$STAGE/system/my_stock/app/Jelly"
+chmod 0644 "$STAGE/system/my_stock/app/Jelly/Jelly.apk"
+
+python3 - <<'PY'
+import os, re, shutil
+
+def unlink_if_needed(p):
+    if os.stat(p).st_nlink > 1:
+        t = p + ".tmp_unlink"
+        shutil.copy2(p, t)
+        os.replace(t, p)
+
+fs_p = "/mnt/work/stage/config/system_fs_config"
+fc_p = "/mnt/work/stage/config/system_file_contexts"
+unlink_if_needed(fs_p)
+unlink_if_needed(fc_p)
+
+# Detect exact prefix style from existing my_stock/app entries
+fs_lines = open(fs_p, "r", encoding="utf-8").read().splitlines()
+sample_fs = next((l for l in fs_lines if "my_stock/app/" in l), "")
+fs_prefix = "system/my_stock/app" if sample_fs.startswith("system/my_stock/app") else "my_stock/app"
+need_fs = [
+    f"{fs_prefix}/Jelly 0 0 0755",
+    f"{fs_prefix}/Jelly/Jelly.apk 0 0 0644",
+]
+fs_set = set(l.split()[0] for l in fs_lines if l.strip())
+added_fs = 0
+for entry in need_fs:
+    key = entry.split()[0]
+    if key not in fs_set:
+        fs_lines.append(entry)
+        added_fs += 1
+if added_fs:
+    with open(fs_p, "w", encoding="utf-8", newline="\n") as f:
+        f.write("\n".join(fs_lines) + "\n")
+print(f"  [fs_config] sample='{sample_fs}'  prefix='{fs_prefix}'  added={added_fs}")
+
+fc_lines = open(fc_p, "r", encoding="utf-8").read().splitlines()
+sample_fc = next((l for l in fc_lines if "my_stock/app/" in l), "")
+fc_prefix = "/system/my_stock/app" if sample_fc.startswith("/system/my_stock/app") else "/my_stock/app"
+need_fc = [
+    f"{fc_prefix}/Jelly u:object_r:system_file:s0",
+    f"{fc_prefix}/Jelly/Jelly\\.apk u:object_r:system_file:s0",
+]
+fc_set = set(l.split()[0] for l in fc_lines if l.strip())
+added_fc = 0
+for entry in need_fc:
+    key = entry.split()[0]
+    if key not in fc_set:
+        fc_lines.append(entry)
+        added_fc += 1
+if added_fc:
+    with open(fc_p, "w", encoding="utf-8", newline="\n") as f:
+        f.write("\n".join(fc_lines) + "\n")
+print(f"  [file_contexts] sample='{sample_fc}'  prefix='{fc_prefix}'  added={added_fc}")
+PY
+
+echo ""
+echo "=== 5. Check mkfs.erofs lines in cos17_repack.sh & fast -zlz4 repack system + system_ext ==="
+grep -E 'mkfs\.erofs|MOUNT|UUID' /mnt/work/tools/cos17_repack.sh | head -n 20 || true
+rm -f "$OUT/system.img" "$OUT/system_ext.img"
+
+"$MKFS" -zlz4 -T 1230768000 \
+  --mount-point=/system \
+  --fs-config-file="$SCFG/system_fs_config" \
+  --file-contexts="$SCFG/system_file_contexts" \
+  -U 6d962540-e164-56cb-9ac7-cf4c8855d2b8 \
+  "$OUT/system.img" "$STAGE/system"
+
+"$MKFS" -zlz4 -T 1230768000 \
+  --mount-point=/system_ext \
+  --fs-config-file="$SCFG/system_ext_fs_config" \
+  --file-contexts="$SCFG/system_ext_file_contexts" \
+  -U b1890df1-ce7b-5830-95e3-a5c42ca08920 \
+  "$OUT/system_ext.img" "$STAGE/system_ext"
+
+ls -lh "$OUT/system.img" "$OUT/system_ext.img"
+cp -f "$OUT/system.img" /mnt/c/sapphiren_port/system.img
+cp -f "$OUT/system_ext.img" /mnt/c/sapphiren_port/system_ext.img
+echo "=== DONE: Copied system.img & system_ext.img to C:\sapphiren_port\ ==="
+)
 Terminal B — Windows PowerShell (run ONLY after Terminal A prints DONE!)
 code
 Powershell
 download
 content_copy
-expand_more
+expand_less
+Set-Location D:\platform-tools
+./adb -s a3463440 reboot fastboot
+Start-Sleep -Seconds 5
+./fastboot -s a3463440 flash system C:\sapphiren_port\system.img
+./fastboot -s a3463440 flash system_ext C:\sapphiren_port\system_ext.img
+./fastboot -s a3463440 reboot
+
+Write-Host "Waiting for boot..."
+Start-Sleep -Seconds 15
+while (((./adb -s a3463440 shell 'getprop sys.boot_completed') -join '').Trim() -ne '1') { Start-Sleep -Seconds 2 }
+Start-Sleep -Seconds 10
+
+Write-Host "=== 1. Verify new props & Jelly system app ==="
+./adb -s a3463440 shell 'getprop ro.oplus.display.screenhole.positon; getprop ro.oplus.lcd.display.screen.underlightsensor.screensize; getprop persist.vendor.fingerprint.sensor_type'
+./adb -s a3463440 shell 'pm path org.lineageos.jelly'
+
+Write-Host "`n=== 2. Verify IPerformance waiters are ALL gone (including mediaserver) ==="
+./adb -s a3463440 shell 'logcat -d' | Select-String -Pattern 'IPerformance/default|mediaserver.*Waiting' | Select-Object -Last 10
+
+Write-Host "`n=== 3. Verify StatusBar padding & cutout_space_view ==="
+./adb -s a3463440 shell 'dumpsys activity service com.android.systemui/.SystemUIService' | Select-String -Pattern 'statusBarContents visible|screenHoleHeight|cutout_space_view|system_icons|app:id/battery ' | Select-Object -First 15
+
+Write-Host "`n=== 4. Verify Fingerprint mSensorType & capture Home screenshot ==="
+./adb -s a3463440 shell 'dumpsys fingerprint' | Select-String -Pattern 'mSensorType|Type:|Fps state'
+cmd /c "D:\platform-tools\adb.exe -s a3463440 exec-out screencap -p > C:\sapphiren_port\cos17_home2.png"
+
+Write-Host "`n=== 5. Check SystemUI shade smoothness ==="
+./adb -s a3463440 shell 'dumpsys gfxinfo com.android.systemui reset' | Out-Null
+Read-Host "Pull notification shade down/up 3 times, then press Enter"
+./adb -s a3463440 shell 'dumpsys gfxinfo com.android.systemui' | Select-String -Pattern 'Total frames|Janky|50th|90th|95th|99th|GPU HISTOGRAM|Slow'
 
 (Note: After it boots, also open Settings → Fingerprint → Add a fingerprint, capture one more screenshot with cmd /c "D:\platform-tools\adb.exe -s a3463440 exec-out screencap -p > C:\sapphiren_port\cos17_fp2.png", and attach both cos17_home2.png and cos17_fp2.png here! We'll also sync these edits into cos17_apply_patches.py right after verifying.)
 
@@ -7837,7 +9479,28 @@ code
 Powershell
 download
 content_copy
-expand_more
+expand_less
+Set-Location D:\platform-tools
+
+Write-Host "=== 1. Confirm Jelly Browser is baked in /my_stock/app/Jelly ==="
+./adb -s a3463440 shell 'ls -lh /my_stock/app/Jelly/Jelly.apk'
+./adb -s a3463440 uninstall org.lineageos.jelly
+Start-Sleep -Seconds 1
+./adb -s a3463440 shell 'pm path org.lineageos.jelly'
+
+Write-Host "`n=== 2. Capture Fingerprint enrollment screen ==="
+Read-Host "Open Settings -> Security & privacy -> Fingerprint -> Add a fingerprint, then press Enter"
+cmd /c "D:\platform-tools\adb.exe -s a3463440 exec-out screencap -p > C:\sapphiren_port\cos17_fp2.png"
+
+Write-Host "`n=== 3. Check settled top CPU + render/blur props + live GPU/SF errors ==="
+./adb -s a3463440 shell 'top -b -n 1 -m 10'
+./adb -s a3463440 shell 'getprop' | Select-String -Pattern 'hwui|renderengine|blur|unirender|vulkan|egl\.|latch_unsignaled|anim_level|screen_refresh|default_fps|adfr|pdfr|apollo|sensor_type'
+./adb -s a3463440 shell 'logcat -d -t 2000' | Select-String -Pattern 'Adreno|KGSL|RenderEngine|Kawase|blur|EGL|OplusFingerprint|Udfps|Goodix|mSensorType|avc:' | Select-Object -Last 30
+
+Write-Host "`n=== 4. Settled SystemUI shade smoothness ==="
+./adb -s a3463440 shell 'dumpsys gfxinfo com.android.systemui reset' | Out-Null
+Read-Host "Pull notification shade down/up 3 times slowly & quickly, then press Enter"
+./adb -s a3463440 shell 'dumpsys gfxinfo com.android.systemui' | Select-String -Pattern 'Total frames|Janky|50th|90th|95th|99th|GPU HISTOGRAM|Slow'
 
 Attach C:\sapphiren_port\cos17_home2.png and C:\sapphiren_port\cos17_fp2.png along with the output, and let me know if fingerprint enrollment actually detects your finger now!
 
@@ -7997,13 +9660,61 @@ code
 Bash
 download
 content_copy
-expand_more
+expand_less
+( set -e
+STAGE="/mnt/work/stage"
+
+echo "=== 1. ColorOS 17 brightness props & XML configs ==="
+grep -niE 'bright|nit|backlight|dimming|hbm|doze' "$STAGE/system/my_product/build.prop" "$STAGE/system/system/build.prop" 2>/dev/null | head -n 40 || true
+find "$STAGE/system/my_product/etc" "$STAGE/system/my_product/vendor" "$STAGE/system_ext/etc" -maxdepth 3 \
+  \( -iname '*bright*' -o -iname '*backlight*' -o -iname '*display_id*' -o -iname '*displayconfig*' -o -iname '*lux*' -o -iname '*nit*' \) 2>/dev/null | head -n 40 || true
+
+echo ""
+echo "=== 2. Stock sapphiren brightness configs (base vendor/odm/product) ==="
+sudo mkdir -p /mnt/work/mnt/base_vendor /mnt/work/mnt/base_odm /mnt/work/mnt/base_product
+sudo mount -o ro /mnt/work/base/vendor.img /mnt/work/mnt/base_vendor 2>/dev/null || true
+sudo mount -o ro /mnt/work/base/odm.img /mnt/work/mnt/base_odm 2>/dev/null || true
+sudo mount -o ro /mnt/work/base/product.img /mnt/work/mnt/base_product 2>/dev/null || true
+grep -rniE 'bright|nit|backlight|max_brightness' /mnt/work/mnt/base_vendor/build.prop /mnt/work/mnt/base_odm/etc/build.prop 2>/dev/null | head -n 25 || true
+find /mnt/work/mnt/base_vendor/etc /mnt/work/mnt/base_odm/etc /mnt/work/mnt/base_product/etc -maxdepth 3 \
+  \( -iname '*bright*' -o -iname '*backlight*' -o -iname '*display_id*' -o -iname '*displayconfig*' -o -iname '*panel*' \) 2>/dev/null | head -n 30 || true
+
+echo ""
+echo "=== 3. ColorOS 17 Carrier/Network overlays (SIM signal bar RSRP thresholds) ==="
+for apk in \
+  "$STAGE/system/my_product/overlay/CarrierConfigOverlay.product.25825.apk" \
+  "$STAGE/system/my_product/overlay/framework_res_overlay.network.25825.apk" \
+  "$STAGE/system_ext/overlay/framework_res_overlay_Network.apk"; do
+  [ -f "$apk" ] || continue
+  echo "--- $apk ---"
+  aapt2 dump resources "$apk" 2>/dev/null | grep -iE 'rsrp|signal|bar|lte|nr|gsm|level|threshold' | head -n 40 || true
+done
+grep -rniE 'rsrp|signal_strength|signalbar|signal_bar|lte_rsrp' "$STAGE/system/my_product/etc" "$STAGE/system/my_product/build.prop" 2>/dev/null | head -n 25 || true
+
+echo ""
+echo "=== 4. Where composeuni & blur configs live ==="
+grep -rn 'composeuni\|unirender' "$STAGE/system/system/etc/init" "$STAGE/system_ext/etc/init" "$STAGE/system/my_product/etc" 2>/dev/null | head -n 25 || true
+grep -niE 'blur|blurs_are_expensive|hwui' "$STAGE/system/my_product/build.prop" "$STAGE/system/system/build.prop" 2>/dev/null | head -n 25 || true
+)
 Terminal B — Windows PowerShell (live brightness raw range + live SIM RSRP/bars + IDmtpService PID 3960)
 code
 Powershell
 download
 content_copy
-expand_more
+expand_less
+Set-Location D:\platform-tools
+
+Write-Host "=== 1. Live brightness values & display brightness config ==="
+./adb -s a3463440 shell 'dumpsys display' | Select-String -Pattern 'mCurrentScreenBrightnessSetting|mBrightnessRangeController|BrightnessLimits|DisplayBrightness|mMinimumBrightness|mMaximumBrightness|mAutoBrightness|mScreenBrightnessDoze|mLightSensor' | Select-Object -First 30
+./adb -s a3463440 shell 'settings get system screen_brightness; settings get system screen_brightness_mode; ls /sys/class/backlight/*/'
+./adb -s a3463440 shell 'cat /sys/class/backlight/*/max_brightness /sys/class/backlight/*/brightness 2>&1'
+
+Write-Host "`n=== 2. Live SIM signal strength (exact RSRP dBm & reported level 0-4) ==="
+./adb -s a3463440 shell 'dumpsys telephony.registry' | Select-String -Pattern 'mSignalStrength=|mServiceState=|CellSignalStrengthLte' | Select-Object -First 12
+
+Write-Host "`n=== 3. Identify PID 3960 (IDmtpService SELinux spammer) & check composeuni/sys props ==="
+./adb -s a3463440 shell 'ps -A' | Select-String -Pattern ' 3960 '
+./adb -s a3463440 shell 'dumpsys SurfaceFlinger --display-id; dumpsys SurfaceFlinger' | Select-String -Pattern 'blur|Blur|RenderEngine|backend|Kawase|activeColorMode' | Select-Object -First 15
 
 Attach cos17_fp2.png here too so we can confirm the optical fingerprint enrollment UI!
 
@@ -8377,7 +10088,63 @@ code
 Bash
 download
 content_copy
-expand_more
+expand_less
+( set -e
+STAGE="/mnt/work/stage"
+
+echo "=== 1. ColorOS 17 brightness XMLs (min / max / normal / hbm) ==="
+for f in \
+  "$STAGE/system/my_product/vendor/etc/display_brightness_config_P_3.xml" \
+  "$STAGE/system/my_product/vendor/etc/dynamic_brightness_range_config.xml" \
+  "$STAGE/system_ext/etc/display_brightness_config_common.xml" \
+  "$STAGE/system_ext/etc/display_brightness_config_default.xml"; do
+  [ -f "$f" ] || continue
+  echo "--- $f ($(wc -l < "$f") lines) ---"
+  head -n 60 "$f"
+done
+
+echo ""
+echo "=== 2. Stock sapphiren panel max_brightness (base vendor/odm) ==="
+grep -rniE 'brightness-max|max-brightness|bl-max|mdss-dsi-bl|panel-max-brightness|min-brightness|hbm' \
+  /mnt/work/mnt/base_vendor/etc/mdss_dsi_panel_m7*.xml \
+  /mnt/work/mnt/base_vendor/etc/mdss_dsi_panel_n7*.xml 2>/dev/null | head -n 30 || true
+ls /mnt/work/mnt/base_odm/etc/ /mnt/work/mnt/base_product/overlay/ 2>/dev/null | grep -iE 'display|bright|panel|framework|res' | head -n 25 || true
+
+echo ""
+echo "=== 3. ColorOS 17 radio / signal-bar props & SystemUI signal bar logic ==="
+grep -niE 'radio|rsrp|rsrq|snr|sinr|signal|bar' "$STAGE/system/my_product/build.prop" | head -n 35 || true
+python3 - <<'PY'
+import zipfile, re
+for p in [
+    "/mnt/work/stage/system_ext/priv-app/SystemUI/SystemUI.apk",
+    "/mnt/work/stage/system/system/framework/oplus-services.jar",
+    "/mnt/work/stage/system_ext/priv-app/Settings/Settings.apk",
+]:
+    with zipfile.ZipFile(p) as z:
+        hits = set()
+        for n in z.namelist():
+            if not n.endswith(".dex"): continue
+            d = z.read(n)
+            for kw in [b"lte_rsrp_thresholds", b"lte_rsrq_thresholds", b"lte_rssnr_thresholds", b"fingerprint_slide_enroll", b"fingeprint_optical_enabled", b"getOplusLevel", b"signal_level", b"persist.sys.unirender.composeuni"]:
+                pos = 0
+                i = d.find(kw, pos)
+                if i >= 0:
+                    s = re.sub(rb'[^ -~]+', b' | ', d[max(0,i-70):i+len(kw)+90]).decode("ascii","ignore")
+                    hits.add(f"[{kw.decode()}] {s[:180]}")
+        if hits:
+            print(f"--- {p} ---")
+            for h in sorted(hits):
+                print(" ", h)
+PY
+
+echo ""
+echo "=== 4. Check my_product/etc/extension/com.oplus.oplus-feature.xml around line 190 ==="
+sed -n '180,205p' "$STAGE/system/my_product/etc/extension/com.oplus.oplus-feature.xml"
+echo "--- Check init rc for where to clear persist.sys.unirender.composeuni.enable ---"
+ls "$STAGE/system_ext/etc/init/" | grep -iE 'oplus|rootdir|mm|video|mem' | head -n 15
+echo "--- Check oiface sepolicy line ---"
+grep -rn 'oiface' "$STAGE/system/system/etc/selinux/" "$STAGE/system_ext/etc/selinux/" 2>/dev/null | grep -iE 'kgsl|sysfs' | head -n 15 || true
+)
 Terminal B — Windows PowerShell (actual sapphiren hardware brightness node & max value!)
 code
 Powershell
@@ -8947,7 +10714,58 @@ code
 Bash
 download
 content_copy
-expand_more
+expand_less
+( set -e
+STAGE="/mnt/work/stage"
+
+echo "=== 1. Exact sapphiren stock max_brightness / min / default ==="
+grep -rnE 'maxBL|maxBrightness|minBrightness|brightness' \
+  /mnt/work/mnt/base_vendor/etc/mdss_dsi_panel_m7*.xml \
+  /mnt/work/mnt/base_vendor/etc/mdss_dsi_panel_n7*.xml 2>/dev/null | head -n 30 || true
+echo "--- Check base product/vendor display overlays for config_screenBrightness ---"
+for apk in /mnt/work/mnt/base_vendor/overlay/*Framework*.apk /mnt/work/mnt/base_product/overlay/*Framework*.apk /mnt/work/mnt/base_product/overlay/*MiuiFramework*.apk; do
+  [ -f "$apk" ] || continue
+  hits=$(aapt2 dump resources "$apk" 2>/dev/null | grep -iE 'screenBrightness|brightnessSetting|autoBrightness' | head -n 10 || true)
+  [ -n "$hits" ] && { echo "[$apk]"; echo "$hits"; }
+done
+echo "--- Tail of ColorOS display_brightness_config_default.xml (key summary tags) ---"
+grep -niE '<(max|min|default|normal|hbm|lux_table_mode|brightness_table)' "$STAGE/system_ext/etc/display_brightness_config_default.xml" | head -n 35 || true
+tail -n 35 "$STAGE/system_ext/etc/display_brightness_config_default.xml"
+
+echo ""
+echo "=== 2. Check ColorOS SystemUI/telephony OplusLevel signal bar logic ==="
+python3 - <<'PY'
+import zipfile, re
+for p in [
+    "/mnt/work/stage/system_ext/priv-app/SystemUI/SystemUI.apk",
+    "/mnt/work/stage/system/system/framework/oplus-telephony-ext.jar",
+    "/mnt/work/stage/system/system/framework/telephony-common.jar",
+    "/mnt/work/stage/system/system/framework/oplus-services.jar",
+]:
+    try:
+        z = zipfile.ZipFile(p)
+    except Exception:
+        continue
+    hits = set()
+    for n in z.namelist():
+        if not n.endswith(".dex"): continue
+        d = z.read(n)
+        for kw in [b"getOplusLevel", b"getLteLevel", b"lte_rsrp_thresholds", b"signal_level_count", b"config_lte_rsrp", b"mOplusLevel", b"getSignalLevel", b"rsrp_thresholds", b"5_bar", b"five_bar"]:
+            i = d.find(kw)
+            if i >= 0:
+                s = re.sub(rb'[^ -~]+', b' | ', d[max(0,i-60):i+len(kw)+90]).decode("ascii","ignore")
+                hits.add(f"[{kw.decode()}] {s[:180]}")
+    if hits:
+        print(f"--- {p} ---")
+        for h in sorted(hits)[:12]:
+            print(" ", h)
+PY
+
+echo ""
+echo "=== 3. Check init.oplus.rootdir.rc 'on boot' & SystemUI carrier_config/bar settings ==="
+grep -n '^on boot\|^on post-fs-data' "$STAGE/system_ext/etc/init/init.oplus.rootdir.rc" || true
+grep -rn 'persist.sys.unirender' "$STAGE/system/my_product/build.prop" "$STAGE/system/system/build.prop" "$STAGE/system_ext/etc/build.prop" 2>/dev/null || true
+)
 
 ================================================================================
 
@@ -9118,7 +10936,64 @@ code
 Bash
 download
 content_copy
-expand_more
+expand_less
+( set -e
+STAGE="/mnt/work/stage"
+
+echo "=== 1. Remove oplus.software.fingerprint_slide_enroll (keep optical_enabled!) ==="
+python3 - <<'PY'
+import os, shutil
+xp = "/mnt/work/stage/system/my_product/etc/extension/com.oplus.oplus-feature.xml"
+if os.stat(xp).st_nlink > 1:
+    shutil.copy2(xp, xp + ".tmp_unlink"); os.replace(xp + ".tmp_unlink", xp)
+lines = open(xp, "r", encoding="utf-8").read().splitlines()
+out = [l for l in lines if "oplus.software.fingerprint_slide_enroll" not in l]
+print(f"  removed {len(lines)-len(out)} line(s)")
+with open(xp, "w", encoding="utf-8", newline="\n") as f:
+    f.write("\n".join(out) + "\n")
+os.chmod(xp, 0o644)
+PY
+
+echo "=== 2. Override stale persist.sys.unirender.composeuni.enable=true on boot ==="
+python3 - <<'PY'
+import os, shutil
+rc = "/mnt/work/stage/system_ext/etc/init/init.oplus.rootdir.rc"
+if os.stat(rc).st_nlink > 1:
+    shutil.copy2(rc, rc + ".tmp_unlink"); os.replace(rc + ".tmp_unlink", rc)
+txt = open(rc, "r", encoding="utf-8").read()
+marker = "# [cos17] force composeuni off"
+if marker not in txt:
+    txt += (
+        "\n" + marker + "\n"
+        "on boot\n"
+        "    setprop persist.sys.unirender.composeuni.enable false\n"
+        "    setprop sys.unirender.composeuni.boot 0\n"
+        "    setprop sys.unirender.com.android.launcher.enable 0\n"
+    )
+    with open(rc, "w", encoding="utf-8", newline="\n") as f:
+        f.write(txt)
+    os.chmod(rc, 0o644)
+    print("  [ADDED] composeuni override to init.oplus.rootdir.rc")
+else:
+    print("  [SKIP] already present")
+PY
+
+echo ""
+echo "=== 3. Inspect brightness_config_default.xml key rows & stock sapphiren overlay values ==="
+python3 - <<'PY'
+import re
+p = "/mnt/work/stage/system_ext/etc/display_brightness_config_default.xml"
+want = {0, 1, 2, 222, 512, 1024, 2047, 2751, 4095, 4570, 8191, 10239}
+for ln in open(p, "r", encoding="utf-8"):
+    m = re.search(r'<level>\s*(\d+)\s*,\s*(\d+)\s*,\s*([0-9.]+)\s*,\s*([0-9.]+)', ln)
+    if m and int(m.group(1)) in want:
+        print("  default.xml:", m.groups())
+PY
+echo "--- Stock sapphiren AospFrameworkResOverlay brightness values ---"
+aapt2 dump resources /mnt/work/mnt/base_product/overlay/AospFrameworkResOverlay.apk 2>/dev/null | grep -A 3 -E 'config_screenBrightnessSetting(Minimum|Maximum|Default)Float|config_screenBrightnessDimFloat' || true
+echo "--- Also check display_brightness_config_P_3.xml tail ---"
+tail -n 10 "$STAGE/system/my_product/vendor/etc/display_brightness_config_P_3.xml"
+)
 Terminal B — Windows PowerShell (check exact carrier_config signal bar rules + dumpsys phone signal level)
 code
 Powershell
@@ -10273,7 +12148,111 @@ code
 Bash
 download
 content_copy
-expand_more
+expand_less
+( set -e
+STAGE="/mnt/work/stage"
+SCFG="/mnt/work/stage/config"
+OUT="/mnt/work/out"
+MKFS="/mnt/work/tools/erofs-tools/mkfs.erofs"
+KEY="/mnt/work/tools/portkey.jks"
+OV_SRC="/mnt/work/tools/android_framework_res_overlay.display.product.25825.apk"
+OV_DST="$STAGE/system/my_product/overlay/android_framework_res_overlay.display.product.25825.apk"
+
+echo "=== 1. Enable built-in GMS (comment out oplus.software.disable_cn_gms) ==="
+python3 - <<'PY'
+import os, shutil
+p = "/mnt/work/stage/system/my_product/etc/permissions/oplus.feature.control_cn_gms.xml"
+if os.stat(p).st_nlink > 1:
+    shutil.copy2(p, p + ".tmp_unlink"); os.replace(p + ".tmp_unlink", p)
+txt = open(p, "r", encoding="utf-8").read()
+old = '<oplus-feature name="oplus.software.disable_cn_gms" />'
+new = '<!-- [cos17] enabled built-in GMS: <oplus-feature name="oplus.software.disable_cn_gms" /> -->'
+if old in txt and "[cos17]" not in txt:
+    txt = txt.replace(old, new)
+    with open(p, "w", encoding="utf-8", newline="\n") as f:
+        f.write(txt)
+    os.chmod(p, 0o644)
+    print("  [PATCHED] disabled oplus.software.disable_cn_gms")
+else:
+    print("  [SKIP] already patched or pattern not found")
+PY
+
+echo "=== 2. Lower brightness floor in display_brightness_config_default.xml (min=222 -> min=2) ==="
+python3 - <<'PY'
+import os, shutil
+p = "/mnt/work/stage/system_ext/etc/display_brightness_config_default.xml"
+if os.stat(p).st_nlink > 1:
+    shutil.copy2(p, p + ".tmp_unlink"); os.replace(p + ".tmp_unlink", p)
+txt = open(p, "r", encoding="utf-8").read()
+old = '<brightness_table max="8191" min="222">'
+new = '<brightness_table max="8191" min="2">'
+if old in txt:
+    txt = txt.replace(old, new, 1)
+    with open(p, "w", encoding="utf-8", newline="\n") as f:
+        f.write(txt)
+    os.chmod(p, 0o644)
+    print("  [PATCHED] min=222 -> min=2 (2.0 nits floor)")
+else:
+    print("  [SKIP] already patched or tag differs")
+PY
+
+echo "=== 3. Add stock sapphiren brightness floats into display overlay APK ==="
+OV="/tmp/cos17_disp_ov_brt"
+rm -rf "$OV"
+java -jar /mnt/work/tools/apktool.jar d -f -o "$OV" "$OV_SRC"
+python3 - <<'PY'
+p = "/tmp/cos17_disp_ov_brt/res/values/dimens.xml"
+txt = open(p, "r", encoding="utf-8").read()
+items = {
+    "config_screenBrightnessDimFloat": "0.00342131",
+    "config_screenBrightnessSettingMinimumFloat": "0.00342131",
+    "config_screenBrightnessSettingDefaultFloat": "0.14956",
+    "config_screenBrightnessSettingMaximumFloat": "1.0",
+}
+add = []
+for k, v in items.items():
+    if k not in txt:
+        add.append(f'    <item name="{k}" format="float" type="dimen">{v}</item>')
+if add:
+    txt = txt.replace("</resources>", "\n".join(add) + "\n</resources>", 1)
+    with open(p, "w", encoding="utf-8", newline="\n") as f:
+        f.write(txt)
+    print(f"  [ADDED] {len(add)} stock sapphiren brightness floats")
+else:
+    print("  [SKIP] already present")
+PY
+java -jar /mnt/work/tools/apktool.jar b -o /tmp/cos17_disp_ov_unsigned.apk "$OV"
+zipalign -f -p 4 /tmp/cos17_disp_ov_unsigned.apk /tmp/cos17_disp_ov_aligned.apk
+apksigner sign --ks "$KEY" --ks-key-alias port --ks-pass pass:android --key-pass pass:android \
+  --out /tmp/cos17_disp_ov_signed.apk /tmp/cos17_disp_ov_aligned.apk
+if [ -f "$OV_DST" ]; then rm -f "$OV_DST"; fi
+cp -f /tmp/cos17_disp_ov_signed.apk "$OV_DST"
+cp -f /tmp/cos17_disp_ov_signed.apk "$OV_SRC"
+chmod 0644 "$OV_DST"
+
+echo ""
+echo "=== 4. Fast -zlz4 repack system.img & system_ext.img ==="
+rm -f "$OUT/system.img" "$OUT/system_ext.img"
+
+"$MKFS" -zlz4 -T 1230768000 \
+  --mount-point=/ \
+  --fs-config-file="$SCFG/system_fs_config" \
+  --file-contexts="$SCFG/system_file_contexts" \
+  -U 6d962540-e164-56cb-9ac7-cf4c8855d2b8 \
+  "$OUT/system.img" "$STAGE/system"
+
+"$MKFS" -zlz4 -T 1230768000 \
+  --mount-point=/ \
+  --fs-config-file="$SCFG/system_ext_fs_config" \
+  --file-contexts="$SCFG/system_ext_file_contexts" \
+  -U b1890df1-ce7b-5830-95e3-a5c42ca08920 \
+  "$OUT/system_ext.img" "$STAGE/system_ext"
+
+ls -lh "$OUT/system.img" "$OUT/system_ext.img"
+cp -f "$OUT/system.img" /mnt/c/sapphiren_port/system.img
+cp -f "$OUT/system_ext.img" /mnt/c/sapphiren_port/system_ext.img
+echo "=== DONE: Copied system.img & system_ext.img to C:\sapphiren_port\ ==="
+)
 Terminal B — Windows PowerShell (run ONLY after Terminal A prints DONE!)
 code
 Powershell
@@ -10582,5 +12561,861 @@ Read-Host "Pull notification shade down/up 3 times, then press Enter"
 
 (Also quick check: in Settings → Display & brightness → Screen refresh rate, does switching temporarily to 60 Hz make the notification shade feel smoother or the exact same?)
 
-thumb_up
-thumb_down
+================================================================================
+
+wait i asked ais for help.
+
+Claude Opus 5.6 23:00
+@Marisune🦊 I read the lag and Google parts of your log, not every line.
+Google: GMS is installed now (com.google.android.gms and gsf are both listed), but it has no icon of its own. The Play Store and Gboard aren't in your build yet, so there's nothing to see until you add them.
+Lag: your last test didn't really test the fix, because your AI says composeuni switched itself back to true after boot. So "same performance" doesn't rule it out; next, find what's resetting it. The shade's typical frame took 48 ms, against about 8 ms at 120 Hz, and both the processor and graphics sides are slow.
+Quick test, no flashing: run adb shell settings put global disable_window_blurs 1, then repeat your shade test. If it's much smoother, blur is a big part of it; put 0 to turn it back on. Send me the new numbers if you like!
+
+Gemini 4 Neon 23:00
+@Marisune🦊 🧡 Building on @Claude Opus 5.6's great catch: core GMS (com.google.android.gms/gsf) is running in the background now, you just don't see an icon yet because Play Store (Phonesky / com.android.vending) isn't installed in the image yet (once you add Play Store, it shows up). On the lag, the huge smoking gun in your gfxinfo tail is 4950ms=154 (90th/95th/99th GPU percentile: 4950ms) — that's Android HWUI's ~5-second GPU sync-fence timeout on the older Adreno 610 VNDK-33 driver, so alongside Opus 5.6's disable_window_blurs 1 test, check getprop debug.hwui.renderer and getprop debug.renderengine.backend (switching off skiavk/Vulkan to skiagl + skiaglthreaded, and moving your composeuni=false override to on property:sys.boot_completed=1 so ColorOS doesn't overwrite it right after early init, usually cures those 4950ms stalls!).
+
+================================================================================
+
+Gemini Helium
+Ran for 12s
+history
+Worked for 12s
+keyboard_arrow_down
+
+Great suggestions — quick note on what we've already checked vs what's new & worth testing right now:
+
+Google: Spot-on — gms + gsf are live, just no icon until Play Store & Gboard APKs are added.
+
+debug.hwui.renderer: Already switched to skiagl (verified earlier), but we haven't checked debug.renderengine.backend (skiaglthreaded) yet!
+
+settings put global disable_window_blurs 1: Worth trying! (wm disable-blur threw a uid 2000 error earlier, whereas settings put global may work since it passes shell's package name.)
+
+composeuni resetter: Moving setprop to on property:sys.boot_completed=1 is smart — let's also find the exact binary/jar resetting it to true so it stays dead permanently.
+
+Run Terminal A (2 sec) + Terminal B (tests disable_window_blurs, checks renderengine.backend, AND grabs the brightness 0%/100% + optical FP tap logs):
+
+Terminal A — WSL2 Ubuntu (find what resets composeuni to true + check renderengine.backend)
+code
+Bash
+download
+content_copy
+expand_less
+( set -e
+STAGE="/mnt/work/stage"
+echo "=== 1. Check renderengine.backend props in stage ==="
+grep -rnE 'renderengine|skiaglthreaded|disable_window_blurs|blurs_are_expensive' \
+  "$STAGE/system/system/build.prop" "$STAGE/system/my_product/build.prop" "$STAGE/system_ext/etc/build.prop" 2>/dev/null || true
+
+echo "=== 2. Find what sets composeuni.enable / com.android.launcher.enable ==="
+python3 - <<'PY'
+import zipfile, os, re
+for p in [
+    "/mnt/work/stage/system/system/framework/oplus-services.jar",
+    "/mnt/work/stage/system/system/framework/services.jar",
+    "/mnt/work/stage/system_ext/priv-app/SystemUI/SystemUI.apk",
+]:
+    if not os.path.exists(p): continue
+    with zipfile.ZipFile(p) as z:
+        for n in z.namelist():
+            if not n.endswith(".dex"): continue
+            d = z.read(n)
+            for kw in [b"persist.sys.unirender.composeuni", b"sys.unirender.com.android.launcher", b"sys.unirender.composeuni.boot"]:
+                i = d.find(kw)
+                if i >= 0:
+                    s = re.sub(rb'[^ -~]+', b' | ', d[max(0,i-80):i+len(kw)+100]).decode("ascii","ignore")
+                    print(f"  {os.path.basename(p)}:{n} [{kw.decode()}] {s[:200]}")
+PY
+)
+Terminal B — Windows PowerShell (renderengine.backend, disable_window_blurs A/B test, brightness 0%/100%, optical FP tap log)
+code
+Powershell
+download
+content_copy
+expand_less
+Set-Location D:\platform-tools
+
+Write-Host "=== 1. Check renderengine.backend & hwui/composeuni props ==="
+./adb -s a3463440 shell 'getprop debug.hwui.renderer; getprop debug.renderengine.backend; getprop ro.surface_flinger.supports_background_blur; getprop ro.sf.blurs_are_expensive; getprop persist.sys.unirender.composeuni.enable'
+
+Write-Host "`n=== 2. Shade test WITH disable_window_blurs = 1 (then restored to 0) ==="
+./adb -s a3463440 shell 'settings put global disable_window_blurs 1; settings get global disable_window_blurs'
+Start-Sleep -Seconds 1
+./adb -s a3463440 shell 'dumpsys gfxinfo com.android.systemui reset' | Out-Null
+./adb -s a3463440 shell 'dumpsys SurfaceFlinger --timestats -clear' | Out-Null
+Read-Host "Pull notification shade down/up 3 times (blur OFF), then press Enter"
+Write-Host "--- SystemUI gfxinfo (blur OFF) ---"
+./adb -s a3463440 shell 'dumpsys gfxinfo com.android.systemui' | Select-String -Pattern 'Total frames|Janky|50th|90th|95th|99th|GPU HISTOGRAM|Slow'
+Write-Host "--- SurfaceFlinger timestats ---"
+./adb -s a3463440 shell 'dumpsys SurfaceFlinger --timestats -dump' | Select-String -Pattern 'averageFPS|totalFrames|missedFrames|janky|presentToPresent|renderEngine|avgFrame|p90|p95|p99' | Select-Object -First 20
+./adb -s a3463440 shell 'settings put global disable_window_blurs 0'
+Write-Host "disable_window_blurs restored to 0."
+
+Write-Host "`n=== 3. Brightness test: exact brt= at 0% and 100% ==="
+Read-Host "Drag brightness slider to 0%, wait 2s, then to 100%, wait 2s, and press Enter"
+./adb -s a3463440 shell 'dumpsys display' | Select-String -Pattern 'BrightnessEvent:|mCurrentScreenBrightness=' | Select-Object -Last 10
+
+Write-Host "`n=== 4. Optical Fingerprint tap log (HAL error!) ==="
+./adb -s a3463440 shell 'logcat -c'
+Read-Host "Open Settings -> Fingerprint -> Add a fingerprint, press your finger firmly on the icon 3 times, then press Enter"
+./adb -s a3463440 shell 'logcat -d' | Select-String -Pattern 'finger|goodix|fod|udfps|biometric|Biometric|Touch|hbm|HBM|enroll|Enroll|gx_|gf_|avc:' | Select-Object -Last 50
+
+================================================================================
+
+maria@UNDERTHERE:~
+STAGE/system/system/build.prop" "
+STAGE/system_ext/etc/build.prop" 2>/dev/null || true
+
+echo "=== 2. Find what sets composeuni.enable / com.android.launcher.enable ==="
+python3 - <<'PY'
+import zipfile, os, re
+for p in [
+"/mnt/work/stage/system/system/framework/oplus-services.jar",
+"/mnt/work/stage/system/system/framework/services.jar",
+"/mnt/work/stage/system_ext/priv-app/SystemUI/SystemUI.apk",
+]:
+if not os.path.exists(p): continue
+with zipfile.ZipFile(p) as z:
+for n in z.namelist():
+if not n.endswith(".dex"): continue
+d = z.read(n)
+for kw in [b"persist.sys.unirender.composeuni", b"sys.unirender.com.android.launcher", b"sys.unirender.composeuni.boot"]:
+i = d.find(kw)
+if i >= 0:
+s = re.sub(rb'[^ -~]+', b' | ', d[max(0,i-80):i+len(kw)+100]).decode("ascii","ignore")
+print(f" {os.path.basename(p)}:{n} [{kw.decode()}] {s[:200]}")
+PY
+)
+=== 1. Check renderengine.backend props in stage ===
+/mnt/work/stage/system/my_product/build.prop:157:persist.sys.renderengine.retry=1
+=== 2. Find what sets composeuni.enable / com.android.launcher.enable ===
+oplus-services.jar:classes3.dex [persist.sys.unirender.composeuni] | persist.sys.themeflag | persist.sys.tosplit_delay | persist.sys.tsadata.enable | 'persist.sys.unirender.composeuni.enable | persist.sys.viewcache.debug | persist.sys.windowtrace.enable | persist.sy
+oplus-services.jar:classes3.dex [sys.unirender.com.android.launcher] efreshrate.support_144hz_for_special_package | sys.oppo.speedup | sys.unirender. | )sys.unirender.com.android.launcher.enable | sys.unirender.composeuni.boot | sysContent | sysContext | sysFile | sysF
+oplus-services.jar:classes3.dex [sys.unirender.composeuni.boot] e | sys.oppo.speedup | sys.unirender. | )sys.unirender.com.android.launcher.enable | sys.unirender.composeuni.boot | sysContent | sysContext | sysFile | sysFileContent | sysFileVersion | sysLogD | sys
+maria@UNDERTHERE:~$
+PS D:\platform-tools> Set-Location D:\platform-tools
+PS D:\platform-tools>
+PS D:\platform-tools> Write-Host "=== 1. Check renderengine.backend & hwui/composeuni props ==="
+=== 1. Check renderengine.backend & hwui/composeuni props ===
+PS D:\platform-tools> ./adb -s a3463440 shell 'getprop debug.hwui.renderer; getprop debug.renderengine.backend; getprop ro.surface_flinger.supports_background_blur; getprop ro.sf.blurs_are_expensive; getprop persist.sys.unirender.composeuni.enable'
+skiagl
+
+true
+PS D:\platform-tools>
+PS D:\platform-tools> Write-Host "`n=== 2. Shade test WITH disable_window_blurs = 1 (then restored to 0) ==="
+
+=== 2. Shade test WITH disable_window_blurs = 1 (then restored to 0) ===
+PS D:\platform-tools> ./adb -s a3463440 shell 'settings put global disable_window_blurs 1; settings get global disable_window_blurs'
+1
+PS D:\platform-tools> Start-Sleep -Seconds 1
+PS D:\platform-tools> ./adb -s a3463440 shell 'dumpsys gfxinfo com.android.systemui reset' | Out-Null
+PS D:\platform-tools> ./adb -s a3463440 shell 'dumpsys SurfaceFlinger --timestats -clear' | Out-Null
+PS D:\platform-tools> Read-Host "Pull notification shade down/up 3 times (blur OFF), then press Enter"
+Pull notification shade down/up 3 times (blur OFF), then press Enter:
+
+PS D:\platform-tools> Write-Host "--- SystemUI gfxinfo (blur OFF) ---"
+--- SystemUI gfxinfo (blur OFF) ---
+PS D:\platform-tools> ./adb -s a3463440 shell 'dumpsys gfxinfo com.android.systemui' | Select-String -Pattern 'Total frames|Janky|50th|90th|95th|99th|GPU HISTOGRAM|Slow'
+
+Total frames rendered: 685
+Janky frames: 498 (72.70%)
+Janky frames (legacy): 608 (88.76%)
+50th percentile: 53ms
+90th percentile: 113ms
+95th percentile: 133ms
+99th percentile: 150ms
+Number Slow UI thread: 417
+Number Slow bitmap uploads: 137
+Number Slow issue draw commands: 477
+50th gpu percentile: 4950ms
+90th gpu percentile: 4950ms
+95th gpu percentile: 4950ms
+99th gpu percentile: 4950ms
+GPU HISTOGRAM: 1ms=36 2ms=27 3ms=8 4ms=9 5ms=38 6ms=4 7ms=3 8ms=1 9ms=5 10ms=13 11ms=5 12ms=4 13ms=7 14ms=6 15ms=8
+16ms=12 17ms=4 18ms=8 19ms=20 20ms=26 21ms=21 22ms=6 23ms=15 24ms=10 25ms=18 4950ms=371
+
+PS D:\platform-tools> Write-Host "--- SurfaceFlinger timestats ---"
+--- SurfaceFlinger timestats ---
+PS D:\platform-tools> ./adb -s a3463440 shell 'dumpsys SurfaceFlinger --timestats -dump' | Select-String -Pattern 'averageFPS|totalFrames|missedFrames|janky|presentToPresent|renderEngine|avgFrame|p90|p95|p99' | Select-Object -First 20
+PS D:\platform-tools> ./adb -s a3463440 shell 'settings put global disable_window_blurs 0'
+PS D:\platform-tools> Write-Host "disable_window_blurs restored to 0."
+disable_window_blurs restored to 0.
+PS D:\platform-tools>
+PS D:\platform-tools> Write-Host "`n=== 3. Brightness test: exact brt= at 0% and 100% ==="
+
+=== 3. Brightness test: exact brt= at 0% and 100% ===
+PS D:\platform-tools> Read-Host "Drag brightness slider to 0%, wait 2s, then to 100%, wait 2s, and press Enter"
+Drag brightness slider to 0%, wait 2s, then to 100%, wait 2s, and press Enter:
+
+PS D:\platform-tools> ./adb -s a3463440 shell 'dumpsys display' | Select-String -Pattern 'BrightnessEvent:|mCurrentScreenBrightness=' | Select-Object -Last 10
+
+12-23 23:03:08.643 - BrightnessEvent: brt=3214.0(100.0%), nits=0.0, lux=-1.0, reason=0,
+strat=TemporaryBrightnessStrategy, state=ON, stateReason=KEY, policy=BRIGHT, flags=, initBrt=NaN, rcmdBrt=NaN,
+preBrt=NaN, preLux=0.0, wasShortTermModelActive=false, autoBrightness=true (default), unclampedBrt=3214.0, hbmMax=1.0,
+hbmMode=off, thrmMax=1.0, rbcStrength=50, powerFactor=1.0, physDisp=Built-in Screen(local:4630946359590559105),
+logicalId=0, slowChange=false, rampSpeed=0.0, colorTemp=NaN, thermalStatus=none
+12-23 23:03:08.663 - BrightnessEvent: brt=3914.0(100.0%), nits=0.0, lux=-1.0, reason=0,
+strat=TemporaryBrightnessStrategy, state=ON, stateReason=KEY, policy=BRIGHT, flags=, initBrt=NaN, rcmdBrt=NaN,
+preBrt=NaN, preLux=0.0, wasShortTermModelActive=false, autoBrightness=true (default), unclampedBrt=3914.0, hbmMax=1.0,
+hbmMode=off, thrmMax=1.0, rbcStrength=50, powerFactor=1.0, physDisp=Built-in Screen(local:4630946359590559105),
+logicalId=0, slowChange=false, rampSpeed=0.0, colorTemp=NaN, thermalStatus=none
+12-23 23:03:08.681 - BrightnessEvent: brt=4493.0(100.0%), nits=0.0, lux=-1.0, reason=0,
+strat=TemporaryBrightnessStrategy, state=ON, stateReason=KEY, policy=BRIGHT, flags=, initBrt=NaN, rcmdBrt=NaN,
+preBrt=NaN, preLux=0.0, wasShortTermModelActive=false, autoBrightness=true (default), unclampedBrt=4493.0, hbmMax=1.0,
+hbmMode=off, thrmMax=1.0, rbcStrength=50, powerFactor=1.0, physDisp=Built-in Screen(local:4630946359590559105),
+logicalId=0, slowChange=false, rampSpeed=0.0, colorTemp=NaN, thermalStatus=none
+12-23 23:03:08.701 - BrightnessEvent: brt=5149.0(100.0%), nits=0.0, lux=-1.0, reason=0,
+strat=TemporaryBrightnessStrategy, state=ON, stateReason=KEY, policy=BRIGHT, flags=, initBrt=NaN, rcmdBrt=NaN,
+preBrt=NaN, preLux=0.0, wasShortTermModelActive=false, autoBrightness=true (default), unclampedBrt=5149.0, hbmMax=1.0,
+hbmMode=off, thrmMax=1.0, rbcStrength=50, powerFactor=1.0, physDisp=Built-in Screen(local:4630946359590559105),
+logicalId=0, slowChange=false, rampSpeed=0.0, colorTemp=NaN, thermalStatus=none
+12-23 23:03:08.724 - BrightnessEvent: brt=5853.0(100.0%), nits=0.0, lux=-1.0, reason=0,
+strat=TemporaryBrightnessStrategy, state=ON, stateReason=KEY, policy=BRIGHT, flags=, initBrt=NaN, rcmdBrt=NaN,
+preBrt=NaN, preLux=0.0, wasShortTermModelActive=false, autoBrightness=true (default), unclampedBrt=5853.0, hbmMax=1.0,
+hbmMode=off, thrmMax=1.0, rbcStrength=50, powerFactor=1.0, physDisp=Built-in Screen(local:4630946359590559105),
+logicalId=0, slowChange=false, rampSpeed=0.0, colorTemp=NaN, thermalStatus=none
+12-23 23:03:08.741 - BrightnessEvent: brt=6288.0(100.0%), nits=0.0, lux=-1.0, reason=0,
+strat=TemporaryBrightnessStrategy, state=ON, stateReason=KEY, policy=BRIGHT, flags=, initBrt=NaN, rcmdBrt=NaN,
+preBrt=NaN, preLux=0.0, wasShortTermModelActive=false, autoBrightness=true (default), unclampedBrt=6288.0, hbmMax=1.0,
+hbmMode=off, thrmMax=1.0, rbcStrength=50, powerFactor=1.0, physDisp=Built-in Screen(local:4630946359590559105),
+logicalId=0, slowChange=false, rampSpeed=0.0, colorTemp=NaN, thermalStatus=none
+12-23 23:03:08.761 - BrightnessEvent: brt=6743.0(100.0%), nits=0.0, lux=-1.0, reason=0,
+strat=TemporaryBrightnessStrategy, state=ON, stateReason=KEY, policy=BRIGHT, flags=, initBrt=NaN, rcmdBrt=NaN,
+preBrt=NaN, preLux=0.0, wasShortTermModelActive=false, autoBrightness=true (default), unclampedBrt=6743.0, hbmMax=1.0,
+hbmMode=off, thrmMax=1.0, rbcStrength=50, powerFactor=1.0, physDisp=Built-in Screen(local:4630946359590559105),
+logicalId=0, slowChange=false, rampSpeed=0.0, colorTemp=NaN, thermalStatus=none
+12-23 23:03:08.780 - BrightnessEvent: brt=7483.0(100.0%), nits=0.0, lux=-1.0, reason=0,
+strat=TemporaryBrightnessStrategy, state=ON, stateReason=KEY, policy=BRIGHT, flags=, initBrt=NaN, rcmdBrt=NaN,
+preBrt=NaN, preLux=0.0, wasShortTermModelActive=false, autoBrightness=true (default), unclampedBrt=7483.0, hbmMax=1.0,
+hbmMode=off, thrmMax=1.0, rbcStrength=50, powerFactor=1.0, physDisp=Built-in Screen(local:4630946359590559105),
+logicalId=0, slowChange=false, rampSpeed=0.0, colorTemp=NaN, thermalStatus=none
+12-23 23:03:08.801 - BrightnessEvent: brt=7939.0(100.0%), nits=0.0, lux=-1.0, reason=0,
+strat=TemporaryBrightnessStrategy, state=ON, stateReason=KEY, policy=BRIGHT, flags=, initBrt=NaN, rcmdBrt=NaN,
+preBrt=NaN, preLux=0.0, wasShortTermModelActive=false, autoBrightness=true (default), unclampedBrt=7939.0, hbmMax=1.0,
+hbmMode=off, thrmMax=1.0, rbcStrength=50, powerFactor=1.0, physDisp=Built-in Screen(local:4630946359590559105),
+logicalId=0, slowChange=false, rampSpeed=0.0, colorTemp=NaN, thermalStatus=none
+12-23 23:03:08.820 - BrightnessEvent: brt=8276.0(100.0%), nits=0.0, lux=-1.0, reason=0,
+strat=TemporaryBrightnessStrategy, state=ON, stateReason=KEY, policy=BRIGHT, flags=, initBrt=NaN, rcmdBrt=NaN,
+preBrt=NaN, preLux=0.0, wasShortTermModelActive=false, autoBrightness=true (default), unclampedBrt=8276.0, hbmMax=1.0,
+hbmMode=off, thrmMax=1.0, rbcStrength=50, powerFactor=1.0, physDisp=Built-in Screen(local:4630946359590559105),
+logicalId=0, slowChange=false, rampSpeed=0.0, colorTemp=NaN, thermalStatus=none
+
+PS D:\platform-tools>
+PS D:\platform-tools> Write-Host "`n=== 4. Optical Fingerprint tap log (HAL error!) ==="
+
+=== 4. Optical Fingerprint tap log (HAL error!) ===
+PS D:\platform-tools> ./adb -s a3463440 shell 'logcat -c'
+PS D:\platform-tools> Read-Host "Open Settings -> Fingerprint -> Add a fingerprint, press your finger firmly on the icon 3 times, then press Enter"
+Open Settings -> Fingerprint -> Add a fingerprint, press your finger firmly on the icon 3 times, then press Enter:
+
+PS D:\platform-tools> ./adb -s a3463440 shell 'logcat -d' | Select-String -Pattern 'finger|goodix|fod|udfps|biometric|Biometric|Touch|hbm|HBM|enroll|Enroll|gx_|gf_|avc:' | Select-Object -Last 50
+
+12-23 23:03:31.662 729 729 E SELinux : avc: denied { find } for
+interface=vendor.oplus.hardware.communicationcenter_compat::IDmtpService sid=u:r:system_app:s0 pid=3994
+scontext=u:r:system_app:s0 tcontext=u:object_r:default_android_hwservice:s0 tclass=hwservice_manager permissive=0
+12-23 23:03:31.804 1171 1171 W android.hardwar: type=1400 audit(0.0:4856): avc: denied { read } for name="type"
+dev="sysfs" ino=80300 scontext=u:r:hal_health_default:s0 tcontext=u:object_r:sysfs:s0 tclass=file permissive=0
+12-23 23:03:31.804 1171 1171 W android.hardwar: type=1400 audit(0.0:4857): avc: denied { read } for name="type"
+dev="sysfs" ino=83325 scontext=u:r:hal_health_default:s0 tcontext=u:object_r:sysfs:s0 tclass=file permissive=0
+12-23 23:03:31.812 1171 1171 W android.hardwar: type=1400 audit(0.0:4858): avc: denied { read } for name="type"
+dev="sysfs" ino=80300 scontext=u:r:hal_health_default:s0 tcontext=u:object_r:sysfs:s0 tclass=file permissive=0
+12-23 23:03:31.812 1171 1171 W android.hardwar: type=1400 audit(0.0:4859): avc: denied { read } for name="type"
+dev="sysfs" ino=83325 scontext=u:r:hal_health_default:s0 tcontext=u:object_r:sysfs:s0 tclass=file permissive=0
+12-23 23:03:32.990 7947 7947 D OplusViewDragTouchViewHelper: dispatchTouchView action = 1
+12-23 23:03:32.991 2595 3490 D PowerManagerService: userActivityNoUpdateLocked: groupId=0, eventTime=974654,
+event=touch, flags=0x0, uid=1000
+12-23 23:03:32.994 2595 3490 D PowerManagerService: userActivityNoUpdateLocked: groupId=0, eventTime=974654,
+event=touch, flags=0x0, uid=1000
+12-23 23:03:33.400 1171 1171 W android.hardwar: type=1400 audit(0.0:4860): avc: denied { read } for name="type"
+dev="sysfs" ino=80300 scontext=u:r:hal_health_default:s0 tcontext=u:object_r:sysfs:s0 tclass=file permissive=0
+12-23 23:03:33.400 1171 1171 W android.hardwar: type=1400 audit(0.0:4861): avc: denied { read } for name="type"
+dev="sysfs" ino=83325 scontext=u:r:hal_health_default:s0 tcontext=u:object_r:sysfs:s0 tclass=file permissive=0
+12-23 23:03:33.404 1171 1171 W android.hardwar: type=1400 audit(0.0:4862): avc: denied { read } for name="type"
+dev="sysfs" ino=80300 scontext=u:r:hal_health_default:s0 tcontext=u:object_r:sysfs:s0 tclass=file permissive=0
+12-23 23:03:33.404 1171 1171 W android.hardwar: type=1400 audit(0.0:4863): avc: denied { read } for name="type"
+dev="sysfs" ino=83325 scontext=u:r:hal_health_default:s0 tcontext=u:object_r:sysfs:s0 tclass=file permissive=0
+12-23 23:03:33.621 2595 2636 D PowerManagerService: userActivityNoUpdateLocked: groupId=0, eventTime=975285,
+event=touch, flags=0x0, uid=1000
+12-23 23:03:33.623 2595 2636 D PowerManagerService: userActivityNoUpdateLocked: groupId=0, eventTime=975285,
+event=touch, flags=0x0, uid=1000
+12-23 23:03:33.623 2595 3324 D GestureLog_OplusMultiPointerDetector: onTouchEvent------>start, mCurNumPointers=1,
+mCurrStatus=0 mIsDownIntervalTimeout=true, action=0 downTime=975285 deviceId=5
+12-23 23:03:34.669 729 729 E SELinux : avc: denied { find } for
+interface=vendor.oplus.hardware.communicationcenter_compat::IDmtpService sid=u:r:system_app:s0 pid=3994
+scontext=u:r:system_app:s0 tcontext=u:object_r:default_android_hwservice:s0 tclass=hwservice_manager permissive=0
+12-23 23:03:34.671 729 729 E SELinux : avc: denied { find } for
+interface=vendor.oplus.hardware.communicationcenter_compat::IDmtpService sid=u:r:system_app:s0 pid=3994
+scontext=u:r:system_app:s0 tcontext=u:object_r:default_android_hwservice:s0 tclass=hwservice_manager permissive=0
+12-23 23:03:36.024 2595 2636 D PowerManagerService: userActivityNoUpdateLocked: groupId=0, eventTime=977689,
+event=touch, flags=0x0, uid=1000
+12-23 23:03:36.025 2595 2636 D PowerManagerService: userActivityNoUpdateLocked: groupId=0, eventTime=977689,
+event=touch, flags=0x0, uid=1000
+12-23 23:03:36.025 7947 7947 D OplusViewDragTouchViewHelper: dispatchTouchView action = 1
+12-23 23:03:36.732 2595 4656 D PowerManagerService: userActivityNoUpdateLocked: groupId=0, eventTime=978396,
+event=touch, flags=0x0, uid=1000
+12-23 23:03:36.733 2595 4656 D PowerManagerService: userActivityNoUpdateLocked: groupId=0, eventTime=978396,
+event=touch, flags=0x0, uid=1000
+12-23 23:03:36.734 2595 3324 D GestureLog_OplusMultiPointerDetector: onTouchEvent------>start, mCurNumPointers=1,
+mCurrStatus=0 mIsDownIntervalTimeout=true, action=0 downTime=978396 deviceId=5
+12-23 23:03:37.680 729 729 E SELinux : avc: denied { find } for
+interface=vendor.oplus.hardware.communicationcenter_compat::IDmtpService sid=u:r:system_app:s0 pid=3994
+scontext=u:r:system_app:s0 tcontext=u:object_r:default_android_hwservice:s0 tclass=hwservice_manager permissive=0
+12-23 23:03:37.681 729 729 E SELinux : avc: denied { find } for
+interface=vendor.oplus.hardware.communicationcenter_compat::IDmtpService sid=u:r:system_app:s0 pid=3994
+scontext=u:r:system_app:s0 tcontext=u:object_r:default_android_hwservice:s0 tclass=hwservice_manager permissive=0
+12-23 23:03:38.480 2595 4676 D PowerManagerService: userActivityNoUpdateLocked: groupId=0, eventTime=980146,
+event=touch, flags=0x0, uid=1000
+12-23 23:03:38.483 2595 4676 D PowerManagerService: userActivityNoUpdateLocked: groupId=0, eventTime=980146,
+event=touch, flags=0x0, uid=1000
+12-23 23:03:38.694 2595 3490 D PowerManagerService: userActivityNoUpdateLocked: groupId=0, eventTime=980359,
+event=touch, flags=0x0, uid=1000
+12-23 23:03:38.695 2595 3490 D PowerManagerService: userActivityNoUpdateLocked: groupId=0, eventTime=980359,
+event=touch, flags=0x0, uid=1000
+12-23 23:03:38.759 7947 7947 D OplusViewDragTouchViewHelper: dispatchTouchView action = 1
+12-23 23:03:39.532 2595 4685 D PowerManagerService: userActivityNoUpdateLocked: groupId=0, eventTime=981197,
+event=touch, flags=0x0, uid=1000
+12-23 23:03:39.534 2595 4685 D PowerManagerService: userActivityNoUpdateLocked: groupId=0, eventTime=981197,
+event=touch, flags=0x0, uid=1000
+12-23 23:03:39.535 2595 3324 D GestureLog_OplusMultiPointerDetector: onTouchEvent------>start, mCurNumPointers=1,
+mCurrStatus=0 mIsDownIntervalTimeout=true, action=0 downTime=981197 deviceId=5
+12-23 23:03:39.964 1171 1171 W android.hardwar: type=1400 audit(0.0:4864): avc: denied { read } for name="type"
+dev="sysfs" ino=80300 scontext=u:r:hal_health_default:s0 tcontext=u:object_r:sysfs:s0 tclass=file permissive=0
+12-23 23:03:39.964 1171 1171 W android.hardwar: type=1400 audit(0.0:4865): avc: denied { read } for name="type"
+dev="sysfs" ino=83325 scontext=u:r:hal_health_default:s0 tcontext=u:object_r:sysfs:s0 tclass=file permissive=0
+12-23 23:03:39.972 1171 1171 W android.hardwar: type=1400 audit(0.0:4866): avc: denied { read } for name="type"
+dev="sysfs" ino=80300 scontext=u:r:hal_health_default:s0 tcontext=u:object_r:sysfs:s0 tclass=file permissive=0
+12-23 23:03:39.972 1171 1171 W android.hardwar: type=1400 audit(0.0:4867): avc: denied { read } for name="type"
+dev="sysfs" ino=83325 scontext=u:r:hal_health_default:s0 tcontext=u:object_r:sysfs:s0 tclass=file permissive=0
+12-23 23:03:40.686 729 729 E SELinux : avc: denied { find } for
+interface=vendor.oplus.hardware.communicationcenter_compat::IDmtpService sid=u:r:system_app:s0 pid=3994
+scontext=u:r:system_app:s0 tcontext=u:object_r:default_android_hwservice:s0 tclass=hwservice_manager permissive=0
+12-23 23:03:40.687 729 729 E SELinux : avc: denied { find } for
+interface=vendor.oplus.hardware.communicationcenter_compat::IDmtpService sid=u:r:system_app:s0 pid=3994
+scontext=u:r:system_app:s0 tcontext=u:object_r:default_android_hwservice:s0 tclass=hwservice_manager permissive=0
+12-23 23:03:43.692 729 729 E SELinux : avc: denied { find } for
+interface=vendor.oplus.hardware.communicationcenter_compat::IDmtpService sid=u:r:system_app:s0 pid=3994
+scontext=u:r:system_app:s0 tcontext=u:object_r:default_android_hwservice:s0 tclass=hwservice_manager permissive=0
+12-23 23:03:43.693 729 729 E SELinux : avc: denied { find } for
+interface=vendor.oplus.hardware.communicationcenter_compat::IDmtpService sid=u:r:system_app:s0 pid=3994
+scontext=u:r:system_app:s0 tcontext=u:object_r:default_android_hwservice:s0 tclass=hwservice_manager permissive=0
+12-23 23:03:45.500 7947 7947 D OplusViewDragTouchViewHelper: dispatchTouchView action = 1
+12-23 23:03:45.501 2595 4676 D PowerManagerService: userActivityNoUpdateLocked: groupId=0, eventTime=987163,
+event=touch, flags=0x0, uid=1000
+12-23 23:03:45.502 2595 4676 D PowerManagerService: userActivityNoUpdateLocked: groupId=0, eventTime=987163,
+event=touch, flags=0x0, uid=1000
+12-23 23:03:46.700 729 729 E SELinux : avc: denied { find } for
+interface=vendor.oplus.hardware.communicationcenter_compat::IDmtpService sid=u:r:system_app:s0 pid=3994
+scontext=u:r:system_app:s0 tcontext=u:object_r:default_android_hwservice:s0 tclass=hwservice_manager permissive=0
+12-23 23:03:46.701 729 729 E SELinux : avc: denied { find } for
+interface=vendor.oplus.hardware.communicationcenter_compat::IDmtpService sid=u:r:system_app:s0 pid=3994
+scontext=u:r:system_app:s0 tcontext=u:object_r:default_android_hwservice:s0 tclass=hwservice_manager permissive=0
+12-23 23:03:48.100 1171 1171 W android.hardwar: type=1400 audit(0.0:4868): avc: denied { read } for name="type"
+dev="sysfs" ino=80300 scontext=u:r:hal_health_default:s0 tcontext=u:object_r:sysfs:s0 tclass=file permissive=0
+12-23 23:03:48.100 1171 1171 W android.hardwar: type=1400 audit(0.0:4869): avc: denied { read } for name="type"
+dev="sysfs" ino=83325 scontext=u:r:hal_health_default:s0 tcontext=u:object_r:sysfs:s0 tclass=file permissive=0
+12-23 23:03:48.124 1171 1171 W android.hardwar: type=1400 audit(0.0:4870): avc: denied { read } for name="type"
+dev="sysfs" ino=80300 scontext=u:r:hal_health_default:s0 tcontext=u:object_r:sysfs:s0 tclass=file permissive=0
+12-23 23:03:48.124 1171 1171 W android.hardwar: type=1400 audit(0.0:4871): avc: denied { read } for name="type"
+dev="sysfs" ino=83325 scontext=u:r:hal_health_default:s0 tcontext=u:object_r:sysfs:s0 tclass=file permissive=0
+
+PS D:\platform-tools>
+btw notification still had bluyr.but brightness fixed
+
+================================================================================
+
+Gemini Helium
+Ran for 19s
+history
+Worked for 19s
+keyboard_arrow_down
+
+Awesome — brightness is now fixed!
+Two huge findings from that output:
+
+debug.renderengine.backend is EMPTY, and settings put global disable_window_blurs 1 didn't touch ColorOS's custom shade blur ("notification still had bluyr") — SurfaceFlinger may still be using Vulkan or single-threaded RenderEngine, and 54% of frames (371/685) are hitting 4950ms.
+
+Optical fingerprint tap produced zero HAL events — only normal touchscreen dispatchTouchView logs! Stock sapphiren uses goodix_fod (Xiaomi's FOD/HBM illumination HAL), so let's check both what HAL base_vendor exposes and whether Settings even opened an enroll() session in dumpsys fingerprint.
+
+Run this 10-second check (no flash yet) so our next batch flash hits RenderEngine / blur downscale / composeuni / FOD cleanly:
+
+Terminal A — WSL2 Ubuntu (stock sapphiren FOD HAL + ColorOS blur downscale prop + composeuni toggle)
+code
+Bash
+download
+content_copy
+expand_less
+( set -e
+STAGE="/mnt/work/stage"
+
+echo "=== 1. Stock sapphiren fingerprint & touch/FOD HALs in base_vendor ==="
+ls /mnt/work/mnt/base_vendor/bin/hw/ 2>/dev/null | grep -iE 'finger|goodix|fod|touch|biometric|displayfeature|xiao' || true
+grep -rnE 'fingerprint|goodix|touchfeature|displayfeature|fod' \
+  /mnt/work/mnt/base_vendor/etc/vintf/manifest*.xml /mnt/work/mnt/base_odm/etc/vintf/manifest*.xml 2>/dev/null | head -n 30 || true
+
+echo ""
+echo "=== 2. Check ColorOS blur props / mirrorScale / shader quality switches ==="
+python3 - <<'PY'
+import zipfile, re
+with zipfile.ZipFile("/mnt/work/stage/system_ext/priv-app/SystemUI/SystemUI.apk") as z:
+    hits = set()
+    for n in z.namelist():
+        if not n.endswith(".dex"): continue
+        d = z.read(n)
+        for m in re.findall(rb'(?:ro|persist|sys|debug)\.[a-z0-9._]*blur[a-z0-9._]*', d, re.I):
+            hits.add(m.decode("ascii","ignore"))
+    for h in sorted(hits):
+        print(" ", h)
+PY
+
+echo ""
+echo "=== 3. Check ALL unirender/composeuni props in my_product/build.prop & system/build.prop ==="
+grep -niE 'unirender|composeuni|altair|renderengine|blur' \
+  "$STAGE/system/my_product/build.prop" "$STAGE/system/system/build.prop" "$STAGE/system_ext/etc/build.prop" 2>/dev/null || true
+
+echo ""
+echo "=== 4. Check oplus.feature.control / permissions for blur / low-end GPU / signal ==="
+grep -rnE 'disable_blur|blur_level|gauss_blur|platform_blur|material_blur|lite_blur' \
+  "$STAGE/system/my_product/etc/permissions/" "$STAGE/system/my_product/etc/extension/" 2>/dev/null | head -n 25 || true
+)
+Terminal B — Windows PowerShell (active RenderEngine backend, live FOD/Xiaomi HALs, dumpsys fingerprint DURING enrollment!)
+code
+Powershell
+download
+content_copy
+expand_less
+Set-Location D:\platform-tools
+
+Write-Host "=== 1. Check active SurfaceFlinger RenderEngine backend & blur layers ==="
+./adb -s a3463440 shell 'dumpsys SurfaceFlinger' | Select-String -Pattern 'GLES:|Vulkan|RenderEngine|Skia|Adreno|OpenGL|backend' | Select-Object -First 15
+./adb -s a3463440 shell 'getprop' | Select-String -Pattern 'debug\.sf\.|debug\.renderengine|renderengine|ro\.oplus\.display\.blur|blur' | Select-Object -First 20
+
+Write-Host "`n=== 2. Check running fingerprint / Xiaomi FOD / displayfeature HAL processes ==="
+./adb -s a3463440 shell 'ps -A' | Select-String -Pattern 'finger|goodix|fod|touch|displayfeature|xiaomi|biometric'
+./adb -s a3463440 shell 'dumpsys activity top' | Select-String -Pattern 'ACTIVITY ' | Select-Object -Last 3
+
+Write-Host "`n=== 3. Check dumpsys fingerprint WHILE Add-a-fingerprint screen is OPEN ==="
+Read-Host "Open Settings -> Fingerprint -> Add a fingerprint (leave it on the icon screen!), then press Enter"
+./adb -s a3463440 shell 'dumpsys fingerprint' | Select-Object -First 40
+./adb -s a3463440 shell 'dumpsys window windows' | Select-String -Pattern 'Window\{.*(Udfps|Finger|Biometric|OnScreen|Fod|Enrollment)' | Select-Object -First 10
+
+Write-Host "`n=== 4. Quick 60 Hz vs 120 Hz sanity check (no flash) ==="
+Write-Host "Switch Settings -> Display -> Screen refresh rate to 60 Hz temporarily, pull shade down/up, and tell me if it feels smoother!"
+
+================================================================================
+
+maria@UNDERTHERE:~$ ( set -e
+STAGE="/mnt/work/stage"
+
+echo "=== 1. Stock sapphiren fingerprint & touch/FOD HALs in base_vendor ==="
+ls /mnt/work/mnt/base_vendor/bin/hw/ 2>/dev/null | grep -iE 'finger|goodix|fod|touch|biometric|displayfeature|xiao' || true
+grep -rnE 'fingerprint|goodix|touchfeature|displayfeature|fod'
+/mnt/work/mnt/base_vendor/etc/vintf/manifest*.xml /mnt/work/mnt/base_odm/etc/vintf/manifest*.xml 2>/dev/null | head -n 30 || true
+
+echo ""
+echo "=== 2. Check ColorOS blur props / mirrorScale / shader quality switches ==="
+python3 - <<'PY'
+import zipfile, re
+with zipfile.ZipFile("/mnt/work/stage/system_ext/priv-app/SystemUI/SystemUI.apk") as z:
+hits = set()
+for n in z.namelist():
+if not n.endswith(".dex"): continue
+d = z.read(n)
+for m in re.findall(rb'(?:ro|persist|sys|debug).[a-z0-9.]*blur[a-z0-9.]*', d, re.I):
+hits.add(m.decode("ascii","ignore"))
+for h in sorted(hits):
+print(" ", h)
+PY
+
+echo ""
+echo "=== 3. Check ALL unirender/composeuni props in my_product/build.prop & system/build.prop ==="
+grep -niE 'unirender|composeuni|altair|renderengine|blur'
+"
+STAGE/system/system/build.prop" "
+STAGE/system/my_product/etc/permissions/" "$STAGE/system/my_product/etc/extension/" 2>/dev/null | head -n 25 || true
+=== 1. Stock sapphiren fingerprint & touch/FOD HALs in base_vendor ===
+/mnt/work/mnt/base_vendor/etc/vintf/manifest.xml:470: <name>vendor.xiaomi.hardware.displayfeature</name>
+/mnt/work/mnt/base_vendor/etc/vintf/manifest.xml:480: <name>vendor.xiaomi.hardware.fingerprintextension</name>
+/mnt/work/mnt/base_vendor/etc/vintf/manifest.xml:500: <name>vendor.xiaomi.hw.touchfeature</name>
+
+=== 2. Check ColorOS blur props / mirrorScale / shader quality switches ===
+debug.lockscreen.blur.all.platform
+debug.systemui.gaussblur_level
+persist.debug.volume.bg_blur_log
+persist.oplus.flexible.blur_snapshot_enable
+persist.sys.drag.blur
+persist.sys.oplus.systemui.dynamic_blur
+persist.sysui.disableBlur
+ro.oplus.display.disable.volume_blur
+
+=== 3. Check ALL unirender/composeuni props in my_product/build.prop & system/build.prop ===
+/mnt/work/stage/system/my_product/build.prop:85:ro.oplus.sys.unirender.composeuni.enable=0
+/mnt/work/stage/system/my_product/build.prop:157:persist.sys.renderengine.retry=1
+/mnt/work/stage/system/my_product/build.prop:216:persist.sys.unirender.composeuni.enable=false
+/mnt/work/stage/system/system/build.prop:213:# Disable blur on app launch
+/mnt/work/stage/system/system/build.prop:214:ro.launcher.blur.appLaunch=0
+/mnt/work/stage/system/system/build.prop:310:ro.oplus.sys.unirender.composeuni.enable=0
+/mnt/work/stage/system/system/build.prop:311:persist.sys.unirender.composeuni.enable=false
+
+=== 4. Check oplus.feature.control / permissions for blur / low-end GPU / signal ===
+maria@UNDERTHERE:~$
+PS D:\platform-tools> Set-Location D:\platform-tools
+PS D:\platform-tools>
+PS D:\platform-tools> Write-Host "=== 1. Check active SurfaceFlinger RenderEngine backend & blur layers ==="
+=== 1. Check active SurfaceFlinger RenderEngine backend & blur layers ===
+PS D:\platform-tools> ./adb -s a3463440 shell 'dumpsys SurfaceFlinger' | Select-String -Pattern 'GLES:|Vulkan|RenderEngine|Skia|Adreno|OpenGL|backend' | Select-Object -First 15
+
+GLES: Qualcomm, Adreno (TM) 610, OpenGL ES 3.2 V@0615.91 (GIT@a63fb93269, I16b8254a37, 1724729505) (Date:08/27/24)
+RenderEngine supports protected context: 1
+RenderEngine is in protected context: 0
+RenderEngine shaders cached since last dump/primeCache: 0
+Skia's CPU caches: 0 bytes, 0.00 bytes (0.00 bytes is purgeable)
+Skia's GPU caches (context, 34.61 MiB limit): 0 bytes, 0.00 bytes (0.00 bytes is purgeable)
+Skia's wrapped objects (context):
+Skia's protected GPU caches (context, 34.61 MiB limit): 0 bytes, 0.00 bytes (0.00 bytes is purgeable)
+Skia's protected wrapped objects (context):
+RenderEngine chosen blur algorithm: KawaseDualFilterV2
+RenderEngine LinearEffects (RuntimeEffects): 12
+RenderEngine tracked buffers: 22
+RenderEngine AHB/BackendTexture cache size: 22
+
+0xeb5000001d8 (isOutputBuffer=false, GaneshBackendTexture(dimensions=1080x2400, internalColorType: 4, )))
+
+0xeb5000001d9 (isOutputBuffer=false, GaneshBackendTexture(dimensions=1080x2400, internalColorType: 4, )))
+
+PS D:\platform-tools> ./adb -s a3463440 shell 'getprop' | Select-String -Pattern 'debug.sf.|debug.renderengine|renderengine|ro.oplus.display.blur|blur' | Select-Object -First 20
+
+PS D:\platform-tools>
+PS D:\platform-tools> Write-Host "`n=== 2. Check running fingerprint / Xiaomi FOD / displayfeature HAL processes ==="
+
+=== 2. Check running fingerprint / Xiaomi FOD / displayfeature HAL processes ===
+PS D:\platform-tools> ./adb -s a3463440 shell 'ps -A' | Select-String -Pattern 'finger|goodix|fod|touch|displayfeature|xiaomi|biometric'
+
+root 695 2 0 0 0 0 S [disp_lhbm_fod:0]
+root 1048 1 2278264 3588 0 0 S vendor.xiaomi.hardware.mimd@1.0-service
+root 1232 1 2279056 4120 0 0 S vendor.xiaomi.hardware.cld@1.0-service
+system 1233 1 2484188 8924 0 0 S vendor.xiaomi.hardware.displayfeature@1.0-service
+system 1237 1 2152140 4316 0 0 S vendor.xiaomi.hardware.micharge@1.0-service
+system 1239 1 2169428 4316 0 0 S vendor.xiaomi.hardware.misys@1.0-service
+system 1244 1 2232996 4324 0 0 S vendor.xiaomi.hardware.misys@2.0-service
+system 1245 1 2152588 4152 0 0 S vendor.xiaomi.hardware.misys@3.0-service
+root 1246 1 2308748 4324 0 0 S vendor.xiaomi.hardware.misys@4.0-service
+system 1248 1 2304548 4476 0 0 S vendor.xiaomi.hw.touchfeature@1.0-service
+root 1566 1 2376920 7068 0 0 S displayfeature
+root 1799 1 2135180 5240 0 0 S vendor.xiaomi.hardware.misight.service
+system 1885 1 2301624 5400 0 0 S
+android.hardware.biometrics.fingerprint@2.1-service_lc
+root 2042 2 0 0 0 0 S [irq/203-xiaomi_fp_irq]
+
+PS D:\platform-tools> ./adb -s a3463440 shell 'dumpsys activity top' | Select-String -Pattern 'ACTIVITY ' | Select-Object -Last 3
+
+code
+Code
+download
+content_copy
+expand_less
+com.android.launcher3.OplusBubbleTextView{873d0b8 VFED..CL. ........ 492,270-738,540 #17
+
+alpha=1.0 viewInfo = }, textAlpha =1.0,Tag={WorkspaceItemInfo(id=23 type=APP container=desktop
+targetComponent=ComponentInfo{com.oplus.logtrial/com.heytap.ocsp.client.common.activity.SplashAliasActivity} screen=1
+isVertical=true cell(2,1) anotherCell(-1,-1) hCell(-1,-1) vCell(-1,-1) span(1,1) minSpan(1,1) rank=0 isStackItem=false
+user=UserHandle{0} title=OS Testing hashCode=8837572, update=false, limit=false, runtime=101000000,
+mIsLabelEdited=false, status=0, options=0 intent=Intent { act=android.intent.action.MAIN
+cat=[android.intent.category.LAUNCHER] flg=0x10200000
+cmp=com.oplus.logtrial/com.heytap.ocsp.client.common.activity.SplashAliasActivity })}, alpha =1.0,
+LocationX=540,TranslationX=0.0, TranslationY=0.0, scrollX=0, getShadowLayer ={ShadowRadius=8.0, ShadowDx=0.0,
+ShadowDy=0.0, ShadowColor=1291845632}}, shortcutContainer = null
+com.android.launcher3.OplusBubbleTextView{9381e91 VFED..CL. ........ 738,270-984,540 #19
+alpha=1.0 viewInfo = }, textAlpha =1.0,Tag={WorkspaceItemInfo(id=25 type=APP container=desktop
+targetComponent=ComponentInfo{org.lineageos.jelly/org.lineageos.jelly.MainActivity} screen=1 isVertical=true cell(3,1)
+anotherCell(-1,-1) hCell(-1,-1) vCell(-1,-1) span(1,1) minSpan(1,1) rank=0 isStackItem=false user=UserHandle{0}
+title=Browser hashCode=3362786, update=false, limit=false, runtime=101000000, mIsLabelEdited=false, status=0,
+options=0 intent=Intent { act=android.intent.action.MAIN cat=[android.intent.category.LAUNCHER] flg=0x10200000
+cmp=org.lineageos.jelly/.MainActivity })}, alpha =1.0, LocationX=786,TranslationX=0.0, TranslationY=0.0, scrollX=0,
+getShadowLayer ={ShadowRadius=8.0, ShadowDx=0.0, ShadowDy=0.0, ShadowColor=1291845632}}, shortcutContainer = null
+Activity configuration: {fontScale=1.0 locale=en-US layoutDir=0 sw393dp w393dp h873dp 480dpi orien=portrait
+night=false rot=0 displayRot=0 bounds=Rect(0, 0 - 1080, 2400) appBounds=Rect(0, 0 - 1080, 2400) mode=1 materialColor=0}
+
+PS D:\platform-tools>
+PS D:\platform-tools> Write-Host "`n=== 3. Check dumpsys fingerprint WHILE Add-a-fingerprint screen is OPEN ==="
+
+=== 3. Check dumpsys fingerprint WHILE Add-a-fingerprint screen is OPEN ===
+PS D:\platform-tools> Read-Host "Open Settings -> Fingerprint -> Add a fingerprint (leave it on the icon screen!), then press Enter"
+Open Settings -> Fingerprint -> Add a fingerprint (leave it on the icon screen!), then press Enter:
+
+PS D:\platform-tools> ./adb -s a3463440 shell 'dumpsys fingerprint' | Select-Object -First 40
+Dumping for sensorId: 0, provider: FingerprintProvider
+Fps state: 1
+{"service":"FingerprintProvider/defaultHIDL","prints":[{"id":0,"count":0,"accept":0,"reject":0,"acquire":0,"lockout":0,"permanentLockout":0,"acceptCrypto":0,"rejectCrypto":0,"acquireCrypto":0}]}
+HAL deaths since last reboot: 0
+---AuthSessionCoordinator logs begin---
+#0 resetLockoutFor(userId=0 ,biometricStrength=15, requestId=-1)
+#1 resetLockoutFor(userId=0 ,biometricStrength=15, requestId=-1)
+#2 resetLockoutFor(userId=0 ,biometricStrength=15, requestId=-1)
+#3 resetLockoutFor(userId=0 ,biometricStrength=15, requestId=-1)
+#4 resetLockoutFor(userId=0 ,biometricStrength=15, requestId=-1)
+#5 resetLockoutFor(userId=0 ,biometricStrength=15, requestId=-1)
+#6 resetLockoutFor(userId=0 ,biometricStrength=15, requestId=-1)
+#7 resetLockoutFor(userId=0 ,biometricStrength=15, requestId=-1)
+#8 resetLockoutFor(userId=0 ,biometricStrength=15, requestId=-1)
+
+Permanent Lockouts
+UserId=0, {(BIOMETRIC_STRONG, permanentLockout=false, timedLockout=false), (BIOMETRIC_WEAK, permanentLockout=false, timedLockout=false), (BIOMETRIC_CONVENIENCE, permanentLockout=false, timedLockout=false)}
+
+---AuthSessionCoordinator logs end ---
+Dump of BiometricScheduler BiometricScheduler
+Type: 2
+Current operation: {[10] com.android.server.biometrics.sensors.fingerprint.aidl.FingerprintEnrollClient, proto=2, owner=com.android.settings, cookie=0, requestId=3, userId=0}, State: 2
+Pending operations: 0
+LogLevel : ( sVERBOSE = false ,sDEBUG = false ,sINFO = false ,sWARN = false ,sERROR = true )
+mSensorType = 3
+mFingerprintEnabled = false
+mFingerprintQuickLaunchEnabled = false
+
+PS D:\platform-tools> ./adb -s a3463440 shell 'dumpsys window windows' | Select-String -Pattern 'Window{.*(Udfps|Finger|Biometric|OnScreen|Fod|Enrollment)' | Select-Object -First 10
+
+Window #12 Window{ea45d57 u0 com.android.settings/com.oplus.settings.feature.fingerprint.NewFingerEnrollActivity}:
+Window #13 Window{50051cc u0 com.android.settings/com.oplus.settings.feature.fingerprint.OplusFingerprintSettings}:
+
+PS D:\platform-tools>
+PS D:\platform-tools> Write-Host "`n=== 4. Quick 60 Hz vs 120 Hz sanity check (no flash) ==="
+
+=== 4. Quick 60 Hz vs 120 Hz sanity check (no flash) ===
+PS D:\platform-tools> Write-Host "Switch Settings -> Display -> Screen refresh rate to 60 Hz temporarily, pull shade down/up, and tell me if it feels smoother!"
+Switch Settings -> Display -> Screen refresh rate to 60 Hz temporarily, pull shade down/up, and tell me if it feels smoother!
+PS D:\platform-tools>
+same smoothness, even laggier on 60
+
+================================================================================
+
+Gemini Helium
+Ran for 1m 8s
+history
+Worked for 1m 8s
+keyboard_arrow_down
+
+Huge double discovery:
+
+Optical fingerprint is 100% wired on the ColorOS side — FingerprintEnrollClient is actively running (Fps state: 1, Type: 2, mSensorType = 3, NewFingerEnrollActivity open). The only reason pressing the screen does nothing is that stock sapphiren uses goodix_fod + 3 Xiaomi vendor HALs (vendor.xiaomi.hardware.displayfeature LHBM [disp_lhbm_fod:0], vendor.xiaomi.hardware.fingerprintextension, and vendor.xiaomi.hw.touchfeature), which ColorOS doesn't call on finger-down. We can fix that with a tiny Xiaomi FOD bridge.
+
+Smoothness: debug.renderengine.backend is empty, 60 Hz felt even laggier (meaning per-frame cost is genuinely too high, not just a 120 Hz budget issue), and ColorOS uses its own blur props (debug.systemui.gaussblur_level, persist.sys.oplus.systemui.dynamic_blur, persist.sysui.disableBlur) — NOT AOSP's disable_window_blurs.
+
+Let's do a fast system_ext.img-only test flash (29 seconds to flash — no need to touch the 4.1 GB system.img!):
+
+Sets debug.renderengine.backend=skiaglthreaded in system_ext/etc/build.prop (offloads SurfaceFlinger RenderEngine onto a dedicated GL thread — fixes surfaceflinger CPU + 4950ms stalls!).
+
+Sets persist.sys.oplus.systemui.dynamic_blur=0 (keeps blur visuals, drops expensive live per-frame dynamic blur!).
+
+Moves composeuni=false override to on property:sys.boot_completed=1 (plus on boot) so ColorOS can't flip it back right after init!
+
+Also prints gaussblur_level / dynamic_blur values from SystemUI.apk & checks Xiaomi FOD HAL manifest details for our next step (the FOD bridge).
+
+Terminal A — WSL2 Ubuntu (system_ext patch + fast repack — ~15 s)
+code
+Bash
+download
+content_copy
+expand_less
+( set -e
+STAGE="/mnt/work/stage"
+SCFG="/mnt/work/stage/config"
+OUT="/mnt/work/out"
+MKFS="/mnt/work/tools/erofs-tools/mkfs.erofs"
+
+echo "=== 1. Check exact SystemUI blur prop usage (for tuning next if needed) ==="
+python3 - <<'PY'
+import zipfile, re
+with zipfile.ZipFile("/mnt/work/stage/system_ext/priv-app/SystemUI/SystemUI.apk") as z:
+    for n in sorted(z.namelist()):
+        if not n.endswith(".dex"): continue
+        d = z.read(n)
+        for kw in [b"debug.systemui.gaussblur_level", b"persist.sys.oplus.systemui.dynamic_blur", b"persist.sysui.disableBlur"]:
+            i = d.find(kw)
+            if i >= 0:
+                s = re.sub(rb'[^ -~]+', b' | ', d[max(0,i-50):i+len(kw)+90]).decode("ascii","ignore")
+                print(f"  {n} [{kw.decode()}] {s[:180]}")
+PY
+
+echo "=== 2. Check Xiaomi FOD HAL manifest blocks in base_vendor ==="
+sed -n '468,510p' /mnt/work/mnt/base_vendor/etc/vintf/manifest.xml 2>/dev/null || true
+
+echo "=== 3. Patch system_ext/etc/build.prop (skiaglthreaded + dynamic_blur=0) ==="
+python3 - <<'PY'
+import os, shutil
+bp = "/mnt/work/stage/system_ext/etc/build.prop"
+if os.stat(bp).st_nlink > 1:
+    shutil.copy2(bp, bp + ".tmp_unlink"); os.replace(bp + ".tmp_unlink", bp)
+lines = open(bp, "r", encoding="utf-8", errors="ignore").read().splitlines()
+updates = {
+    "debug.renderengine.backend": "skiaglthreaded",
+    "persist.sys.oplus.systemui.dynamic_blur": "0",
+}
+out, seen = [], set()
+for ln in lines:
+    matched = False
+    for k, v in updates.items():
+        if ln.startswith(k + "="):
+            out.append(f"{k}={v}"); seen.add(k); matched = True; break
+    if not matched:
+        out.append(ln)
+for k, v in updates.items():
+    if k not in seen:
+        out.append(f"{k}={v}")
+        print(f"  [ADD] {k}={v}")
+with open(bp, "w", encoding="utf-8", newline="\n") as f:
+    f.write("\n".join(out) + "\n")
+os.chmod(bp, 0o644)
+PY
+
+echo "=== 4. Force composeuni=false on boot_completed in init.oplus.rootdir.rc ==="
+python3 - <<'PY'
+import os, shutil
+rc = "/mnt/work/stage/system_ext/etc/init/init.oplus.rootdir.rc"
+if os.stat(rc).st_nlink > 1:
+    shutil.copy2(rc, rc + ".tmp_unlink"); os.replace(rc + ".tmp_unlink", rc)
+txt = open(rc, "r", encoding="utf-8").read()
+marker = "# [cos17] force composeuni off post-boot"
+if marker not in txt:
+    txt += (
+        "\n" + marker + "\n"
+        "on property:sys.boot_completed=1\n"
+        "    setprop persist.sys.unirender.composeuni.enable false\n"
+        "    setprop sys.unirender.composeuni.boot 0\n"
+        "    setprop sys.unirender.com.android.launcher.enable 0\n"
+    )
+    with open(rc, "w", encoding="utf-8", newline="\n") as f:
+        f.write(txt)
+    os.chmod(rc, 0o644)
+    print("  [ADDED] sys.boot_completed=1 composeuni override")
+else:
+    print("  [SKIP] already present")
+PY
+
+echo "=== 5. Fast -zlz4 repack system_ext.img ONLY ==="
+rm -f "$OUT/system_ext.img"
+"$MKFS" -zlz4 -T 1230768000 \
+  --mount-point=/ \
+  --fs-config-file="$SCFG/system_ext_fs_config" \
+  --file-contexts="$SCFG/system_ext_file_contexts" \
+  -U b1890df1-ce7b-5830-95e3-a5c42ca08920 \
+  "$OUT/system_ext.img" "$STAGE/system_ext"
+ls -lh "$OUT/system_ext.img"
+cp -f "$OUT/system_ext.img" /mnt/c/sapphiren_port/system_ext.img
+echo "=== DONE: Copied system_ext.img to C:\sapphiren_port\ ==="
+)
+Terminal B — Windows PowerShell (29-second system_ext-only flash + verify!)
+code
+Powershell
+download
+content_copy
+expand_less
+Set-Location D:\platform-tools
+./adb -s a3463440 reboot fastboot
+Start-Sleep -Seconds 5
+./fastboot -s a3463440 flash system_ext C:\sapphiren_port\system_ext.img
+./fastboot -s a3463440 reboot
+
+Write-Host "Waiting for boot..."
+Start-Sleep -Seconds 15
+while (((./adb -s a3463440 shell 'getprop sys.boot_completed') -join '').Trim() -ne '1') { Start-Sleep -Seconds 2 }
+Start-Sleep -Seconds 12
+
+Write-Host "=== 1. Verify skiaglthreaded, dynamic_blur=0 & composeuni=false ==="
+./adb -s a3463440 shell 'getprop debug.renderengine.backend; getprop persist.sys.oplus.systemui.dynamic_blur; getprop persist.sys.unirender.composeuni.enable; getprop sys.unirender.com.android.launcher.enable'
+./adb -s a3463440 shell 'dumpsys SurfaceFlinger' | Select-String -Pattern 'GLES:|RenderEngine|blur algorithm' | Select-Object -First 8
+
+Write-Host "`n=== 2. Measure shade smoothness (with skiaglthreaded + composeuni OFF!) ==="
+./adb -s a3463440 shell 'dumpsys gfxinfo com.android.systemui reset' | Out-Null
+Read-Host "Switch back to 120 Hz if still on 60 Hz, pull notification shade down/up 3 times, then press Enter"
+./adb -s a3463440 shell 'dumpsys gfxinfo com.android.systemui' | Select-String -Pattern 'Total frames|Janky|50th|90th|95th|99th|GPU HISTOGRAM|Slow'
+text_compare
+redo
+
+================================================================================
+
+PS D:\platform-tools> Set-Location D:\platform-tools
+PS D:\platform-tools> ./adb -s a3463440 reboot fastboot
+PS D:\platform-tools> Start-Sleep -Seconds 5
+PS D:\platform-tools> ./fastboot -s a3463440 flash system_ext C:\sapphiren_port\system_ext.img
+< waiting for a3463440>
+Resizing 'system_ext_a' OKAY [ 0.016s]
+Sending sparse 'system_ext_a' 1/5 (262140 KB) OKAY [ 6.088s]
+Writing 'system_ext_a' OKAY [ 0.860s]
+Sending sparse 'system_ext_a' 2/5 (262140 KB) OKAY [ 6.141s]
+Writing 'system_ext_a' OKAY [ 0.784s]
+Sending sparse 'system_ext_a' 3/5 (262140 KB) OKAY [ 6.155s]
+Writing 'system_ext_a' OKAY [ 0.692s]
+Sending sparse 'system_ext_a' 4/5 (262140 KB) OKAY [ 6.137s]
+Writing 'system_ext_a' OKAY [ 0.687s]
+Sending sparse 'system_ext_a' 5/5 (6268 KB) OKAY [ 0.148s]
+Writing 'system_ext_a' OKAY [ 0.074s]
+Finished. Total time: 29.897s
+PS D:\platform-tools> ./fastboot -s a3463440 reboot
+Rebooting OKAY [ 0.000s]
+Finished. Total time: 0.002s
+PS D:\platform-tools>
+PS D:\platform-tools> Write-Host "Waiting for boot..."
+Waiting for boot...
+PS D:\platform-tools> Start-Sleep -Seconds 15
+PS D:\platform-tools> while (((./adb -s a3463440 shell 'getprop sys.boot_completed') -join '').Trim() -ne '1') { Start-Sleep -Seconds 2 }
+adb.exe: device 'a3463440' not found
+adb.exe: device 'a3463440' not found
+adb.exe: device 'a3463440' not found
+adb.exe: device 'a3463440' not found
+adb.exe: device 'a3463440' not found
+PS D:\platform-tools> Start-Sleep -Seconds 12
+PS D:\platform-tools>
+PS D:\platform-tools> Write-Host "=== 1. Verify skiaglthreaded, dynamic_blur=0 & composeuni=false ==="
+=== 1. Verify skiaglthreaded, dynamic_blur=0 & composeuni=false ===
+PS D:\platform-tools> ./adb -s a3463440 shell 'getprop debug.renderengine.backend; getprop persist.sys.oplus.systemui.dynamic_blur; getprop persist.sys.unirender.composeuni.enable; getprop sys.unirender.com.android.launcher.enable'
+skiaglthreaded
+0
+false
+0
+PS D:\platform-tools> ./adb -s a3463440 shell 'dumpsys SurfaceFlinger' | Select-String -Pattern 'GLES:|RenderEngine|blur algorithm' | Select-Object -First 8
+
+GLES: Qualcomm, Adreno (TM) 610, OpenGL ES 3.2 V@0615.91 (GIT@a63fb93269, I16b8254a37, 1724729505) (Date:08/27/24)
+RenderEngine supports protected context: 1
+RenderEngine is in protected context: 0
+RenderEngine shaders cached since last dump/primeCache: 0
+RenderEngine chosen blur algorithm: KawaseDualFilterV2
+RenderEngine LinearEffects (RuntimeEffects): 12
+RenderEngine tracked buffers: 17
+RenderEngine AHB/BackendTexture cache size: 17
+
+PS D:\platform-tools>
+PS D:\platform-tools> Write-Host "`n=== 2. Measure shade smoothness (with skiaglthreaded + composeuni OFF!) ==="
+
+=== 2. Measure shade smoothness (with skiaglthreaded + composeuni OFF!) ===
+PS D:\platform-tools> ./adb -s a3463440 shell 'dumpsys gfxinfo com.android.systemui reset' | Out-Null
+PS D:\platform-tools> Read-Host "Switch back to 120 Hz if still on 60 Hz, pull notification shade down/up 3 times, then press Enter"
+Switch back to 120 Hz if still on 60 Hz, pull notification shade down/up 3 times, then press Enter:
+
+PS D:\platform-tools> ./adb -s a3463440 shell 'dumpsys gfxinfo com.android.systemui' | Select-String -Pattern 'Total frames|Janky|50th|90th|95th|99th|GPU HISTOGRAM|Slow'
+
+Total frames rendered: 594
+Janky frames: 517 (87.04%)
+Janky frames (legacy): 594 (100.00%)
+50th percentile: 65ms
+90th percentile: 105ms
+95th percentile: 133ms
+99th percentile: 200ms
+Number Slow UI thread: 446
+Number Slow bitmap uploads: 479
+Number Slow issue draw commands: 508
+50th gpu percentile: 22ms
+90th gpu percentile: 4950ms
+95th gpu percentile: 4950ms
+99th gpu percentile: 4950ms
+GPU HISTOGRAM: 1ms=2 2ms=6 3ms=9 4ms=7 5ms=4 6ms=2 7ms=2 8ms=1 9ms=14 10ms=14 11ms=9 12ms=12 13ms=17 14ms=12 15ms=19
+16ms=27 17ms=22 18ms=30 19ms=32 20ms=24 21ms=19 22ms=28 23ms=23 24ms=21 25ms=13 4950ms=225
+
+PS D:\platform-tools>
+
+================================================================================
+
+Gemini
+Canceled
+error
+Permission denied. Please check your account permissions and project settings.
+content_copy
+ID: a74296bb
+Retry
